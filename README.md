@@ -27,3 +27,7 @@ The minimum quality only filters the report. Everything Uncommon or better is re
 - "Last boss" is the most recent boss killed, so trash loot after a boss shows that boss.
 - Loot the game doesn't announce to you (for example, if you're out of range or offline) can't be recorded.
 - Not tested in game yet.
+
+## License
+
+[MIT](LICENSE)
