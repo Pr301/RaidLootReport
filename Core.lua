@@ -13,7 +13,13 @@ local MATCH_WINDOW = 60   -- seconds in which the two loot events can describe t
 
 ns.QUALITIES = { 2, 3, 4 } -- Uncommon, Rare, Epic
 ns.COLUMNS = { "Date", "Time", "Raid", "Last boss", "Player", "Class", "Item", "Quality",
-  "Item level", "Slot", "Quantity", "Item ID", "Note" }
+  "Item level", "Slot", "Quantity", "Item ID", "Note", "Icon", "Link" }
+local FORMULA_COLUMNS = { Icon = true, Link = true }
+
+-- Blizzard's image server takes the icon number that the game gives addons. Both formulas have a
+-- single argument, because the separator between arguments depends on the spreadsheet's language.
+local ICON_FORMULA = '=IMAGE("https://render.worldofwarcraft.com/us/icons/56/%d.jpg")'
+local LINK_FORMULA = '=HYPERLINK("https://www.wowhead.com/forever/item=%d")'
 
 -- Raids that can be chosen before you've visited them; others are added on your first visit.
 -- Map ID -> English name, used if the game can't give a localized one.
@@ -368,15 +374,17 @@ end
 -- Report
 ---------------------------------------------------------------------------
 
-local function Cell(value, csv)
+local function Cell(value, csv, isFormula)
   value = tostring(value or ""):gsub("[\t\r\n]", " ")
+  -- Names can come from guild members; don't let a spreadsheet run them as formulas.
+  if not isFormula and value:find("^[=+@%-]") then value = "'" .. value end
   if csv and value:find('[,"]') then value = '"' .. value:gsub('"', '""') .. '"' end
   return value
 end
 
 local function Row(values, csv)
   local cells = {}
-  for i = 1, #ns.COLUMNS do cells[i] = Cell(values[i], csv) end
+  for i, column in ipairs(ns.COLUMNS) do cells[i] = Cell(values[i], csv, FORMULA_COLUMNS[column]) end
   return table.concat(cells, csv and "," or "\t")
 end
 
@@ -396,9 +404,11 @@ function ns.BuildReport(loot)
   local csv = db.format == "csv"
   local lines = { Row(ns.COLUMNS, csv) }
   for _, r in ipairs(loot) do
+    local icon = select(5, C_Item.GetItemInfoInstant(r.id))
     table.insert(lines, Row({ date("%Y-%m-%d", r.time), date("%H:%M:%S", r.time), r.raid, r.boss,
       r.player, r.class, ns.ItemName(r.link), ns.QualityName(r.quality),
-      (C_Item.GetDetailedItemLevelInfo(r.link)), ns.ItemSlot(r.id), r.quantity, r.id, NotesText(r) }, csv))
+      (C_Item.GetDetailedItemLevelInfo(r.link)), ns.ItemSlot(r.id), r.quantity, r.id, NotesText(r),
+      icon and ICON_FORMULA:format(icon), LINK_FORMULA:format(r.id) }, csv))
   end
   return table.concat(lines, "\n")
 end
