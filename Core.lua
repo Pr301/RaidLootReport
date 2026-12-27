@@ -12,7 +12,7 @@ local MATCH_WINDOW = 60   -- seconds in which the two loot events can describe t
 
 ns.QUALITIES = { 2, 3, 4 } -- Uncommon, Rare, Epic
 ns.COLUMNS = { "Date", "Time", "Raid", "Last boss", "Player", "Class", "Item", "Quality",
-  "Item level", "Slot", "Quantity", "Item ID" }
+  "Item level", "Slot", "Quantity", "Item ID", "Note" }
 
 local db
 
@@ -194,7 +194,7 @@ function ns.BuildReport(loot)
   for _, r in ipairs(loot) do
     table.insert(lines, Row({ date("%Y-%m-%d", r.time), date("%H:%M:%S", r.time), r.raid, r.boss,
       r.player, r.class, ns.ItemName(r.link), ns.QualityName(r.quality),
-      (C_Item.GetDetailedItemLevelInfo(r.link)), ns.ItemSlot(r.id), r.quantity, r.id }, csv))
+      (C_Item.GetDetailedItemLevelInfo(r.link)), ns.ItemSlot(r.id), r.quantity, r.id, r.note }, csv))
   end
   return table.concat(lines, "\n")
 end

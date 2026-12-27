@@ -1,6 +1,7 @@
 local _, ns = ...
 
-local LIST_WIDTH = 672
+local FRAME_WIDTH = 860
+local LIST_WIDTH = FRAME_WIDTH - 48
 local ROW_HEIGHT, HEADER_HEIGHT = 30, 26
 local NEW_RAID_GAP = 6 * 3600 -- seconds without loot after which the same boss gets a new heading
 
@@ -14,7 +15,7 @@ local reportText = ""
 local COPY_KEY = IsMacClient and IsMacClient() and "Cmd+C" or "Ctrl+C"
 
 StaticPopupDialogs.RAIDLOOTREPORT_RESET = {
-  text = "Clear all recorded raid loot? This can't be undone.",
+  text = "Clear all recorded raid loot and notes? This can't be undone.",
   button1 = YES,
   button2 = NO,
   OnAccept = function() ns.Reset() end,
@@ -53,6 +54,62 @@ local function CreateText(parent, font, x, width)
   return text
 end
 
+-- An edit box that saves to the row's record as you type.
+local function CreateNoteBox(row)
+  local box = CreateFrame("EditBox", nil, row)
+  box:SetPoint("LEFT", 540, 0)
+  box:SetSize(204, 22)
+  box:SetFontObject(GameFontHighlightSmall)
+  box:SetTextInsets(6, 6, 0, 0)
+  box:SetAutoFocus(false)
+  box:SetMaxLetters(255)
+  local background = box:CreateTexture(nil, "BACKGROUND")
+  background:SetAllPoints()
+  background:SetColorTexture(1, 1, 1, 0.05)
+  local hint = CreateText(box, "GameFontDisableSmall", 6, 192)
+  hint:SetText("Add note")
+
+  local function UpdateHint() hint:SetShown(box:GetText() == "" and not box:HasFocus()) end
+  box:SetScript("OnTextChanged", function(self, userInput)
+    if userInput and row.record then
+      local note = self:GetText():match("^%s*(.-)%s*$")
+      row.record.note = note ~= "" and note or nil
+    end
+    UpdateHint()
+  end)
+  box:SetScript("OnEditFocusGained", function()
+    GameTooltip:Hide()
+    UpdateHint()
+  end)
+  box:SetScript("OnEditFocusLost", function(self)
+    self:SetCursorPosition(0) -- show the start of a long note again
+    UpdateHint()
+  end)
+  box:SetScript("OnEnterPressed", box.ClearFocus)
+  box:SetScript("OnEscapePressed", box.ClearFocus)
+  box:SetScript("OnEnter", function(self) -- long notes don't fit in the column
+    if self:GetText() == "" or self:HasFocus() then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(self:GetText(), 1, 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  box:SetScript("OnLeave", GameTooltip_Hide)
+  return box
+end
+
+-- Points a row at another record. New loot refreshes the list, so a note being typed for the same
+-- record is left alone.
+local function SetRowRecord(row, record)
+  if row.record ~= record then
+    row.note:ClearFocus()
+    row.record = record
+  end
+  if not row.note:HasFocus() then
+    row.note:SetText(record and record.note or "")
+    row.note:SetCursorPosition(0)
+  end
+end
+
 local function CreateRow()
   local row = CreateFrame("Button", nil, listContent)
   row:SetSize(LIST_WIDTH, ROW_HEIGHT)
@@ -63,11 +120,12 @@ local function CreateRow()
   row.icon = row:CreateTexture(nil, "ARTWORK")
   row.icon:SetSize(26, 26)
   row.icon:SetPoint("LEFT", 6, 0)
-  row.item = CreateText(row, "GameFontHighlight", 40, 290)
-  row.slot = CreateText(row, "GameFontDisableSmall", 338, 110)
-  row.player = CreateText(row, "GameFontHighlight", 456, 140)
-  row.time = CreateText(row, "GameFontDisableSmall", 604, 60)
+  row.item = CreateText(row, "GameFontHighlight", 40, 270)
+  row.slot = CreateText(row, "GameFontDisableSmall", 318, 90)
+  row.player = CreateText(row, "GameFontHighlight", 414, 120)
+  row.time = CreateText(row, "GameFontDisableSmall", 752, 52)
   row.time:SetJustifyH("RIGHT")
+  row.note = CreateNoteBox(row)
 
   row:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_CURSOR_RIGHT")
@@ -82,8 +140,8 @@ end
 local function CreateHeader()
   local header = CreateFrame("Frame", nil, listContent)
   header:SetSize(LIST_WIDTH, HEADER_HEIGHT)
-  header.boss = CreateText(header, "GameFontNormal", 6, 380)
-  header.raid = CreateText(header, "GameFontDisableSmall", 394, 270)
+  header.boss = CreateText(header, "GameFontNormal", 6, 400)
+  header.raid = CreateText(header, "GameFontDisableSmall", 414, 390)
   header.raid:SetJustifyH("RIGHT")
   local line = header:CreateTexture(nil, "ARTWORK")
   line:SetColorTexture(1, 0.82, 0, 0.25)
@@ -116,6 +174,7 @@ local function RefreshList(loot)
 
     local row = Place(rows, i, CreateRow, ROW_HEIGHT)
     row.link = r.link
+    SetRowRecord(row, r)
     row.icon:SetTexture(select(5, C_Item.GetItemInfoInstant(r.id)) or "Interface\\Icons\\INV_Misc_QuestionMark")
     local name = ns.ItemName(r.link) or ("Item " .. r.id)
     row.item:SetText(r.quantity > 1 and (name .. " x" .. r.quantity) or name)
@@ -126,7 +185,10 @@ local function RefreshList(loot)
     row.time:SetText(date("%H:%M", r.time))
   end
 
-  for i = #loot + 1, #rows do rows[i]:Hide() end
+  for i = #loot + 1, #rows do
+    SetRowRecord(rows[i], nil)
+    rows[i]:Hide()
+  end
   for i = headerCount + 1, #headers do headers[i]:Hide() end
   listContent:SetHeight(math.max(y, 1))
 end
@@ -203,7 +265,7 @@ end
 
 function ns.CreateUI()
   frame = CreateFrame("Frame", "RaidLootReportFrame", UIParent, "BasicFrameTemplateWithInset")
-  frame:SetSize(720, 420)
+  frame:SetSize(FRAME_WIDTH, 420)
   frame:SetPoint("CENTER")
   frame:SetFrameStrata("HIGH")
   frame:SetMovable(true)
@@ -262,7 +324,7 @@ function ns.CreateUI()
   editBox:SetMaxLetters(0)
   editBox:SetAutoFocus(false)
   editBox:SetFontObject(ChatFontNormal)
-  editBox:SetWidth(660)
+  editBox:SetWidth(LIST_WIDTH - 12)
   editBox:SetScript("OnEscapePressed", editBox.ClearFocus)
   editBox:SetScript("OnTextChanged", function(self, userInput)
     if userInput then -- read-only: undo typing, keep it ready to copy

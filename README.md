@@ -12,6 +12,8 @@ Loot is recorded automatically while you're in a raid instance, or in a dungeon 
 
 Items are listed under the last boss killed, with item names in their quality color and player names in their class color. Hover over an item for its tooltip, or Shift-click it to link it in chat.
 
+To add a note to an item, click **Add note** and type. Notes save as you type, and Enter or Escape leaves the box. They're the last column of the raw data. `/rlr reset` clears them along with the loot.
+
 For a spreadsheet, press **Raw data**. The text is already selected, so press Cmd+C (Mac) or Ctrl+C (Windows) and paste into cell A1. **Format** switches between tabs, which paste straight into columns in Google Sheets, Excel and Numbers, and CSV.
 
 | Command | What it does |
