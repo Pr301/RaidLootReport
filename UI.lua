@@ -1,7 +1,14 @@
 local _, ns = ...
 
-local frame, editBox, statusText, formatButton
-local qualityButtons = {}
+local LIST_WIDTH = 672
+local ROW_HEIGHT, HEADER_HEIGHT = 30, 26
+local NEW_RAID_GAP = 6 * 3600 -- seconds without loot after which the same boss gets a new heading
+
+local frame, statusText, viewButton
+local listScroll, listContent, emptyText             -- loot list
+local rawScroll, editBox, formatButton, selectButton -- raw data
+local qualityButtons, rows, headers = {}, {}, {}
+local showRaw = false
 local reportText = ""
 
 local COPY_KEY = IsMacClient and IsMacClient() and "Cmd+C" or "Ctrl+C"
@@ -19,17 +26,142 @@ StaticPopupDialogs.RAIDLOOTREPORT_RESET = {
 
 function ns.ConfirmReset() StaticPopup_Show("RAIDLOOTREPORT_RESET") end
 
+---------------------------------------------------------------------------
+-- Loot list
+---------------------------------------------------------------------------
+
+-- Records hold the class as a localized name, so look up which class that is.
+local function ClassColor(className)
+  if not className then return end
+  for _, names in ipairs({ LOCALIZED_CLASS_NAMES_MALE or {}, LOCALIZED_CLASS_NAMES_FEMALE or {} }) do
+    for classFile, name in pairs(names) do
+      if name == className then return RAID_CLASS_COLORS[classFile] end
+    end
+  end
+end
+
+local function SetColor(fontString, color)
+  if color then fontString:SetTextColor(color.r, color.g, color.b) else fontString:SetTextColor(1, 1, 1) end
+end
+
+local function CreateText(parent, font, x, width)
+  local text = parent:CreateFontString(nil, "OVERLAY", font)
+  text:SetPoint("LEFT", x, 0)
+  text:SetWidth(width)
+  text:SetJustifyH("LEFT")
+  text:SetWordWrap(false)
+  return text
+end
+
+local function CreateRow()
+  local row = CreateFrame("Button", nil, listContent)
+  row:SetSize(LIST_WIDTH, ROW_HEIGHT)
+  local highlight = row:CreateTexture(nil, "HIGHLIGHT")
+  highlight:SetAllPoints()
+  highlight:SetColorTexture(1, 1, 1, 0.08)
+
+  row.icon = row:CreateTexture(nil, "ARTWORK")
+  row.icon:SetSize(26, 26)
+  row.icon:SetPoint("LEFT", 6, 0)
+  row.item = CreateText(row, "GameFontHighlight", 40, 290)
+  row.slot = CreateText(row, "GameFontDisableSmall", 338, 110)
+  row.player = CreateText(row, "GameFontHighlight", 456, 140)
+  row.time = CreateText(row, "GameFontDisableSmall", 604, 60)
+  row.time:SetJustifyH("RIGHT")
+
+  row:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_CURSOR_RIGHT")
+    GameTooltip:SetHyperlink(self.link)
+    GameTooltip:Show()
+  end)
+  row:SetScript("OnLeave", GameTooltip_Hide)
+  row:SetScript("OnClick", function(self) HandleModifiedItemClick(self.link) end) -- Shift: link in chat
+  return row
+end
+
+local function CreateHeader()
+  local header = CreateFrame("Frame", nil, listContent)
+  header:SetSize(LIST_WIDTH, HEADER_HEIGHT)
+  header.boss = CreateText(header, "GameFontNormal", 6, 380)
+  header.raid = CreateText(header, "GameFontDisableSmall", 394, 270)
+  header.raid:SetJustifyH("RIGHT")
+  local line = header:CreateTexture(nil, "ARTWORK")
+  line:SetColorTexture(1, 0.82, 0, 0.25)
+  line:SetHeight(1)
+  line:SetPoint("BOTTOMLEFT", 6, 2)
+  line:SetPoint("BOTTOMRIGHT", -6, 2)
+  return header
+end
+
+-- Lists the records in the order they dropped, under a heading per boss.
+local function RefreshList(loot)
+  local y, headerCount, previous = 0, 0, nil
+  local function Place(pool, index, create, height)
+    local f = pool[index] or create()
+    pool[index] = f
+    f:SetPoint("TOPLEFT", 0, -y)
+    f:Show()
+    y = y + height
+    return f
+  end
+
+  for i, r in ipairs(loot) do
+    if not previous or r.raid ~= previous.raid or r.boss ~= previous.boss or r.time - previous.time > NEW_RAID_GAP then
+      headerCount = headerCount + 1
+      local header = Place(headers, headerCount, CreateHeader, HEADER_HEIGHT)
+      header.boss:SetText(r.boss or "Before the first boss")
+      header.raid:SetText(r.raid .. ", " .. date("%Y-%m-%d", r.time))
+    end
+    previous = r
+
+    local row = Place(rows, i, CreateRow, ROW_HEIGHT)
+    row.link = r.link
+    row.icon:SetTexture(select(5, C_Item.GetItemInfoInstant(r.id)) or "Interface\\Icons\\INV_Misc_QuestionMark")
+    local name = ns.ItemName(r.link) or ("Item " .. r.id)
+    row.item:SetText(r.quantity > 1 and (name .. " x" .. r.quantity) or name)
+    SetColor(row.item, r.quality and ITEM_QUALITY_COLORS[r.quality])
+    row.slot:SetText(ns.ItemSlot(r.id))
+    row.player:SetText(ns.ShortName(r.player))
+    SetColor(row.player, ClassColor(r.class))
+    row.time:SetText(date("%H:%M", r.time))
+  end
+
+  for i = #loot + 1, #rows do rows[i]:Hide() end
+  for i = headerCount + 1, #headers do headers[i]:Hide() end
+  listContent:SetHeight(math.max(y, 1))
+end
+
+---------------------------------------------------------------------------
+-- Window
+---------------------------------------------------------------------------
+
 function ns.Refresh()
   if not (frame and frame:IsShown()) then return end
   local db = ns.db
-  local text, shown, total = ns.BuildReport()
-  if text ~= reportText then
-    reportText = text
-    editBox:SetText(text)
+  local loot, total = ns.VisibleLoot()
+
+  listScroll:SetShown(not showRaw)
+  emptyText:SetShown(not showRaw and #loot == 0)
+  rawScroll:SetShown(showRaw)
+  formatButton:SetShown(showRaw)
+  selectButton:SetShown(showRaw)
+  viewButton:SetText(showRaw and "Loot list" or "Raw data")
+
+  local status = string.format("Showing %d of %d items.", #loot, total)
+  if showRaw then
+    local text = ns.BuildReport(loot)
+    if text ~= reportText then
+      reportText = text
+      editBox:SetText(text)
+    end
+    formatButton:SetText(db.format == "csv" and "Format: CSV" or "Format: Tabs")
+    status = status .. string.format(" Click Select all, then press %s.", COPY_KEY)
+  else
+    RefreshList(loot)
+    emptyText:SetText(total == 0 and "No raid loot recorded yet." or "No recorded loot of this quality.")
   end
+
   for quality, button in pairs(qualityButtons) do button:SetChecked(quality == db.minQuality) end
-  formatButton:SetText(db.format == "csv" and "Format: CSV" or "Format: Tabs")
-  local status = string.format("Showing %d of %d items. Click Select all, then press %s.", shown, total, COPY_KEY)
   if db.hidden then
     status = status .. string.format("\n|cffff8800The game hid %d loot messages, so some items may be missing.|r", db.hidden)
   end
@@ -54,6 +186,19 @@ end
 local function SelectAll()
   editBox:SetFocus()
   editBox:HighlightText()
+end
+
+local function SetRaw(raw)
+  showRaw = raw
+  ns.Refresh()
+  if raw then SelectAll() else editBox:ClearFocus() end
+end
+
+local function CreateScroll()
+  local scroll = CreateFrame("ScrollFrame", nil, frame, "UIPanelScrollFrameTemplate")
+  scroll:SetPoint("TOPLEFT", 14, -60)
+  scroll:SetPoint("BOTTOMRIGHT", -34, 48)
+  return scroll
 end
 
 function ns.CreateUI()
@@ -100,13 +245,19 @@ function ns.CreateUI()
     ns.db.format = ns.db.format == "csv" and "tsv" or "csv"
     ns.Refresh()
   end)
-  formatButton:SetPoint("TOPRIGHT", -14, -30)
+  viewButton = CreateButton("", 90, function() SetRaw(not showRaw) end)
+  viewButton:SetPoint("TOPRIGHT", -14, -30)
+  formatButton:SetPoint("RIGHT", viewButton, "LEFT", -6, 0)
 
-  local scroll = CreateFrame("ScrollFrame", nil, frame, "UIPanelScrollFrameTemplate")
-  scroll:SetPoint("TOPLEFT", 14, -60)
-  scroll:SetPoint("BOTTOMRIGHT", -34, 48)
+  listScroll = CreateScroll()
+  listContent = CreateFrame("Frame", nil, listScroll)
+  listContent:SetSize(LIST_WIDTH, 1)
+  listScroll:SetScrollChild(listContent)
+  emptyText = frame:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+  emptyText:SetPoint("CENTER", listScroll)
 
-  editBox = CreateFrame("EditBox", nil, scroll)
+  rawScroll = CreateScroll()
+  editBox = CreateFrame("EditBox", nil, rawScroll)
   editBox:SetMultiLine(true)
   editBox:SetMaxLetters(0)
   editBox:SetAutoFocus(false)
@@ -119,7 +270,7 @@ function ns.CreateUI()
       self:HighlightText()
     end
   end)
-  scroll:SetScrollChild(editBox)
+  rawScroll:SetScrollChild(editBox)
 
   statusText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   statusText:SetPoint("BOTTOMLEFT", 16, 14)
@@ -127,11 +278,8 @@ function ns.CreateUI()
 
   local reset = CreateButton("Reset", 80, ns.ConfirmReset)
   reset:SetPoint("BOTTOMRIGHT", -14, 14)
-  local select = CreateButton("Select all", 90, SelectAll)
-  select:SetPoint("RIGHT", reset, "LEFT", -6, 0)
+  selectButton = CreateButton("Select all", 90, SelectAll)
+  selectButton:SetPoint("RIGHT", reset, "LEFT", -6, 0)
 
-  frame:SetScript("OnShow", function()
-    ns.Refresh()
-    SelectAll()
-  end)
+  frame:SetScript("OnShow", function() SetRaw(false) end) -- always open on the loot list
 end

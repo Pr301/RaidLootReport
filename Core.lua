@@ -1,5 +1,5 @@
--- RaidLootReport (WoW Forever): records who received which item in a raid and builds a report
--- that pastes into a spreadsheet.
+-- RaidLootReport (WoW Forever): records who received which item in a raid, lists it in game and
+-- builds a report that pastes into a spreadsheet.
 --
 -- Everything of Uncommon quality or better is stored; the chosen minimum quality only filters the
 -- report, so it can be changed at any time without losing loot.
@@ -100,6 +100,13 @@ local function ItemQuality(link)
   return quality or Safe(C_Item.GetItemQualityByID(link))
 end
 
+function ns.ItemName(link) return link:match("|h%[(.-)%]|h") end
+
+function ns.ItemSlot(id)
+  local _, _, _, equipLoc = C_Item.GetItemInfoInstant(id)
+  return equipLoc and equipLoc ~= "" and _G[equipLoc] or ""
+end
+
 local function ItemID(link) return tonumber(link:match("|Hitem:(%d+)")) end
 
 ---------------------------------------------------------------------------
@@ -109,6 +116,7 @@ local function ItemID(link) return tonumber(link:match("|Hitem:(%d+)")) end
 local function ShortName(name)
   return (name:gsub("%-.*$", ""))
 end
+ns.ShortName = ShortName
 
 -- The game can report one drop through two events. Each event confirms at most one record made
 -- by the other, so two genuine drops of the same item to one player still count twice.
@@ -168,22 +176,27 @@ local function Row(values, csv)
   return table.concat(cells, csv and "," or "\t")
 end
 
--- Returns the report text, how many items it lists, and how many are recorded in total.
-function ns.BuildReport()
-  local csv = db.format == "csv"
-  local lines, total = { Row(ns.COLUMNS, csv) }, 0
+-- Returns the records that pass the minimum quality, and how many are recorded in total.
+function ns.VisibleLoot()
+  local visible, total = {}, 0
   for _, r in ipairs(db.loot) do
     r.quality = r.quality or ItemQuality(r.link)
     if not r.quality or r.quality >= LOWEST_QUALITY then total = total + 1 end
-    if not r.quality or r.quality >= db.minQuality then
-      local _, _, _, equipLoc = C_Item.GetItemInfoInstant(r.id)
-      local slot = equipLoc and equipLoc ~= "" and _G[equipLoc] or ""
-      table.insert(lines, Row({ date("%Y-%m-%d", r.time), date("%H:%M:%S", r.time), r.raid, r.boss,
-        r.player, r.class, r.link:match("|h%[(.-)%]|h"), ns.QualityName(r.quality),
-        (C_Item.GetDetailedItemLevelInfo(r.link)), slot, r.quantity, r.id }, csv))
-    end
+    if not r.quality or r.quality >= db.minQuality then table.insert(visible, r) end
   end
-  return table.concat(lines, "\n"), #lines - 1, total
+  return visible, total
+end
+
+-- Returns the given records as text for a spreadsheet.
+function ns.BuildReport(loot)
+  local csv = db.format == "csv"
+  local lines = { Row(ns.COLUMNS, csv) }
+  for _, r in ipairs(loot) do
+    table.insert(lines, Row({ date("%Y-%m-%d", r.time), date("%H:%M:%S", r.time), r.raid, r.boss,
+      r.player, r.class, ns.ItemName(r.link), ns.QualityName(r.quality),
+      (C_Item.GetDetailedItemLevelInfo(r.link)), ns.ItemSlot(r.id), r.quantity, r.id }, csv))
+  end
+  return table.concat(lines, "\n")
 end
 
 -- Opens the report once you've left the raid with loot you haven't been shown yet.
@@ -191,8 +204,7 @@ local function ShowIfRaidOver()
   if not (db.autoShow and db.unreported) or CurrentRaid() or UnitIsDeadOrGhost("player") then return end
   if InCombatLockdown() then return end -- PLAYER_REGEN_ENABLED tries again
   db.unreported = nil
-  local _, shown = ns.BuildReport()
-  if shown > 0 then ns.Show() end
+  if #ns.VisibleLoot() > 0 then ns.Show() end
 end
 
 ---------------------------------------------------------------------------
