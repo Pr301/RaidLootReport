@@ -21,10 +21,9 @@ local FORMULA_COLUMNS = { Icon = true, Link = true }
 local ICON_FORMULA = '=IMAGE("https://render.worldofwarcraft.com/us/icons/56/%d.jpg")'
 local LINK_FORMULA = '=HYPERLINK("https://www.wowhead.com/forever/item=%d")'
 
--- Raids that can be chosen before you've visited them; others are added on your first visit.
--- Map ID -> English name, used if the game can't give a localized one.
-local KNOWN_RAIDS = { [409] = "Molten Core", [249] = "Onyxia's Lair", [469] = "Blackwing Lair",
-  [309] = "Zul'Gurub", [509] = "Ruins of Ahn'Qiraj", [531] = "Temple of Ahn'Qiraj", [533] = "Naxxramas" }
+-- The raids in WoW Forever (patch 1.60.1), so they can be chosen before your first visit. Any other
+-- raid is added when you enter it. Map ID -> English name, used if the game can't give a localized one.
+local KNOWN_RAIDS = { [3052] = "The Barrow Deeps", [2981] = "Hyjal Summit", [249] = "Onyxia's Lair" }
 
 local db
 

@@ -3,35 +3,36 @@ local _, ns = ...
 -- Dummy raids for trying out the report: /rlr test adds them, /rlr cleartest removes them.
 -- Each drop is { minutes after the start, boss, player, class, item ID, item, quality, quantity, notes }.
 local RAIDS = {
-  { day = 22, hour = 20, name = "Molten Core", loot = {
-    { 12, nil, "Testadin", "PALADIN", 17011, "Lava Core", 3, 2 },
-    { 25, "Lucifron", "Testmage", "MAGE", 16800, "Arcanist Boots", 4 },
-    { 41, "Magmadar", "Testhunter", "HUNTER", 17069, "Striker's Mark", 4, 1, { Testhunter = "Won the roll with 98", Testmage = "Grats!" } },
-    { 63, "Garr", "Testlock", "WARLOCK", 18820, "Talisman of Ephemeral Power", 4 },
-    { 63, "Garr", "Testmage", "MAGE", 7910, "Star Ruby", 2, 3 },
-    { 128, "Ragnaros", "Testwarrior", "WARRIOR", 17076, "Bonereaver's Edge", 4, 1, { Testwarrior = "Main spec" } },
-    { 129, "Ragnaros", "Testrogue", "ROGUE", 17063, "Band of Accuria", 4 },
+  { day = 22, hour = 20, name = "Hyjal Summit", loot = {
+    { 9, nil, "Testadin", "PALADIN", 7910, "Star Ruby", 2, 2 },
+    { 24, "Bandalar", "Testmage", "MAGE", 278203, "Moonwoven Leggings", 4 },
+    { 24, "Bandalar", "Testhunter", "HUNTER", 278205, "Longwatch Handguards", 4, 1, { Testhunter = "Won the roll with 98", Testmage = "Grats!" } },
+    { 51, "Ancient of Decay", "Testwarrior", "WARRIOR", 278216, "Bulwark of Lost Seasons", 4, 1, { Testwarrior = "Main spec" } },
+    { 78, "Elder Minderel", "Testwarrior", "WARRIOR", 278222, "Beastbreaker", 4 },
+    { 110, "Anara Chillwind", "Testrogue", "ROGUE", 278221, "Eventide Blade", 4 },
+    { 111, "Anara Chillwind", "Testpriest", "PRIEST", 278299, "Robe of Veiled Stars", 4 },
   } },
   { day = 23, hour = 18, name = "Onyxia's Lair", loot = {
     { 22, "Onyxia", "Testwarrior", "WARRIOR", 17068, "Deathbringer", 4 },
-    { 22, "Onyxia", "Testpriest", "PRIEST", 16921, "Halo of Transcendence", 4 },
-    { 23, "Onyxia", "Testdruid", "DRUID", 18205, "Eskhandar's Collar", 4, 1, { Testdruid = "Off spec" } },
+    { 22, "Onyxia", "Testlock", "WARLOCK", 17067, "Ancient Cornerstone Grimoire", 4 },
+    { 23, "Onyxia", "Testdruid", "DRUID", 17064, "Shard of the Scale", 4, 1, { Testdruid = "Off spec" } },
+    { 23, "Onyxia", "Testadin", "PALADIN", 15138, "Onyxia Scale Cloak", 3 },
   } },
-  { day = 23, hour = 20, name = "Blackwing Lair", loot = {
-    { 35, "Razorgore the Untamed", "Testwarrior", "WARRIOR", 19334, "The Untamed Blade", 4 },
-    { 58, "Vaelastrasz the Corrupt", "Testshaman", "SHAMAN", 19360, "Lok'amir il Romathis", 4 },
-    { 104, "Chromaggus", "Testrogue", "ROGUE", 19406, "Drake Fang Talisman", 4 },
-    { 150, "Nefarian", "Testlock", "WARLOCK", 19379, "Neltharion's Tear", 4, 1, { Testlock = "Main spec" } },
-    { 151, "Nefarian", "Testhunter", "HUNTER", 19364, "Ashkandi, Greatsword of the Brotherhood", 4 },
+  { day = 23, hour = 20, name = "The Barrow Deeps", loot = {
+    { 18, "Elder Tangleclaw", "Testshaman", "SHAMAN", 278947, "Hands of the Ancestors", 4 },
+    { 40, "Chillhowl", "Testdruid", "DRUID", 18204, "Eskhandar's Pelt", 4 },
+    { 66, "Khalith the Dreadspinner", "Testlock", "WARLOCK", 278659, "Webwoven Sash", 4 },
+    { 95, "Well of Sorrow", "Testadin", "PALADIN", 278661, "Hexcalibur", 4, 1, { Testadin = "Main spec" } },
+    { 131, "Amethrax", "Testwarrior", "WARRIOR", 278658, "Crystalline Rampart", 4 },
   } },
-  { day = 24, hour = 19, name = "Zul'Gurub", loot = {
-    { 15, nil, "Testdruid", "DRUID", 7910, "Star Ruby", 2 },
-    { 72, "Hakkar", "Testwarrior", "WARRIOR", 19854, "Zin'rokh, Destroyer of Worlds", 4 },
-    { 73, "Hakkar", "Testrogue", "ROGUE", 19852, "Ancient Hakkari Manslayer", 4 },
+  { day = 24, hour = 19, name = "Hyjal Summit", loot = {
+    { 31, "Lady Starsong", "Testdruid", "DRUID", 278457, "Starsong Circlet", 4 },
+    { 74, "The Wild King", "Testhunter", "HUNTER", 280213, "Darkened Apotheosis Signet", 4 },
+    { 142, "Noruu", "Testdruid", "DRUID", 266153, "Taldramir, the Whispering Wood", 5, 1, { Testdruid = "Finally!", Testmage = "Grats!" } },
   } },
 }
 
-local COLORS = { [2] = "1eff00", [3] = "0070dd", [4] = "a335ee" }
+local COLORS = { [2] = "1eff00", [3] = "0070dd", [4] = "a335ee", [5] = "ff8000" }
 
 -- Removes the dummy raids and returns how many there were.
 function ns.ClearTestData()
