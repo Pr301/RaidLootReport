@@ -3,29 +3,44 @@ local _, ns = ...
 local FRAME_WIDTH = 860
 local LIST_WIDTH = FRAME_WIDTH - 48
 local ROW_HEIGHT, HEADER_HEIGHT = 30, 26
-local NEW_RAID_GAP = 6 * 3600 -- seconds without loot after which the same boss gets a new heading
+local CELL_WIDTH, CELL_HEIGHT = 116, 62
+local ENTRY_HEIGHT, ENTRIES_PER_DAY = 15, 3
+local WEEKDAYS = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" }
 
-local frame, statusText, viewButton
+local frame, titleText, statusText, viewButton, deleteButton, qualityLabel
 local listScroll, listContent, emptyText             -- loot list
 local rawScroll, editBox, formatButton, selectButton -- raw data
-local qualityButtons, rows, headers = {}, {}, {}
-local showRaw = false
+local calendar, monthText                            -- calendar
+local qualityButtons, rows, headers, cells = {}, {}, {}, {}
+local view = "list" -- "list", "raw" or "calendar"
+local selectedRaid  -- raid picked in the calendar; nil shows the latest one
+local shownYear, shownMonth
+local dayOffsets = {} -- day of the month -> first raid shown, for days with more raids than fit
 local reportText = ""
 
 local COPY_KEY = IsMacClient and IsMacClient() and "Cmd+C" or "Ctrl+C"
 
-StaticPopupDialogs.RAIDLOOTREPORT_RESET = {
-  text = "Clear all recorded raid loot and notes? This can't be undone.",
-  button1 = YES,
-  button2 = NO,
-  OnAccept = function() ns.Reset() end,
-  timeout = 0,
-  whileDead = true,
-  hideOnEscape = true,
-  preferredIndex = 3,
-}
+local function DeleteDialog(text, onAccept)
+  return {
+    text = text .. " This can't be undone.",
+    button1 = YES,
+    button2 = NO,
+    OnAccept = onAccept,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+  }
+end
 
-function ns.ConfirmReset() StaticPopup_Show("RAIDLOOTREPORT_RESET") end
+StaticPopupDialogs.RAIDLOOTREPORT_DELETE_ALL =
+  DeleteDialog("Delete all recorded raids, with their loot and notes?", function() ns.DeleteAllRaids() end)
+
+function ns.ConfirmDeleteAll() StaticPopup_Show("RAIDLOOTREPORT_DELETE_ALL") end
+
+local function ShownRaid() return selectedRaid or ns.LatestRaid() end
+
+local function RaidTitle(raid) return raid.name .. ", " .. date("%Y-%m-%d", raid.start) end
 
 ---------------------------------------------------------------------------
 -- Loot list
@@ -140,9 +155,7 @@ end
 local function CreateHeader()
   local header = CreateFrame("Frame", nil, listContent)
   header:SetSize(LIST_WIDTH, HEADER_HEIGHT)
-  header.boss = CreateText(header, "GameFontNormal", 6, 400)
-  header.raid = CreateText(header, "GameFontDisableSmall", 414, 390)
-  header.raid:SetJustifyH("RIGHT")
+  header.boss = CreateText(header, "GameFontNormal", 6, 600)
   local line = header:CreateTexture(nil, "ARTWORK")
   line:SetColorTexture(1, 0.82, 0, 0.25)
   line:SetHeight(1)
@@ -164,11 +177,10 @@ local function RefreshList(loot)
   end
 
   for i, r in ipairs(loot) do
-    if not previous or r.raid ~= previous.raid or r.boss ~= previous.boss or r.time - previous.time > NEW_RAID_GAP then
+    if not previous or r.boss ~= previous.boss then
       headerCount = headerCount + 1
       local header = Place(headers, headerCount, CreateHeader, HEADER_HEIGHT)
       header.boss:SetText(r.boss or "Before the first boss")
-      header.raid:SetText(r.raid .. ", " .. date("%Y-%m-%d", r.time))
     end
     previous = r
 
@@ -194,40 +206,171 @@ local function RefreshList(loot)
 end
 
 ---------------------------------------------------------------------------
+-- Calendar
+---------------------------------------------------------------------------
+
+local SetView
+
+local function ShowMonth(year, month)
+  if month < 1 then year, month = year - 1, 12 elseif month > 12 then year, month = year + 1, 1 end
+  shownYear, shownMonth = year, month
+  wipe(dayOffsets)
+end
+
+local function CreateEntry(cell, index)
+  local entry = CreateFrame("Button", nil, cell)
+  entry:SetSize(CELL_WIDTH - 6, ENTRY_HEIGHT)
+  entry:SetPoint("TOPLEFT", 3, -15 - (index - 1) * ENTRY_HEIGHT)
+  local highlight = entry:CreateTexture(nil, "HIGHLIGHT")
+  highlight:SetAllPoints()
+  highlight:SetColorTexture(1, 1, 1, 0.15)
+  entry.text = CreateText(entry, "GameFontNormalSmall", 3, CELL_WIDTH - 12)
+
+  entry:SetScript("OnClick", function(self)
+    if self.raid then
+      selectedRaid = self.raid
+      listScroll:SetVerticalScroll(0)
+      SetView("list")
+    else -- "more": page through the day's raids
+      dayOffsets[cell.day] = self.nextOffset
+      ns.Refresh()
+    end
+  end)
+  entry:SetScript("OnEnter", function(self)
+    local raid = self.raid
+    if not raid then return end
+    local loot, total = ns.VisibleLoot(raid)
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(raid.name)
+    GameTooltip:AddLine(date("%Y-%m-%d, %H:%M", raid.start) .. " to " .. date("%H:%M", raid.last), 1, 1, 1)
+    GameTooltip:AddLine(string.format("%d of %d items shown", #loot, total), 1, 1, 1)
+    if raid.lastBoss then GameTooltip:AddLine("Last boss: " .. raid.lastBoss, 1, 1, 1) end
+    GameTooltip:Show()
+  end)
+  entry:SetScript("OnLeave", GameTooltip_Hide)
+  return entry
+end
+
+local function CreateCell(index)
+  local cell = CreateFrame("Frame", nil, calendar)
+  cell:SetSize(CELL_WIDTH - 2, CELL_HEIGHT - 2)
+  cell:SetPoint("TOPLEFT", (index - 1) % 7 * CELL_WIDTH, -46 - math.floor((index - 1) / 7) * CELL_HEIGHT)
+  cell.background = cell:CreateTexture(nil, "BACKGROUND")
+  cell.background:SetAllPoints()
+  cell.number = cell:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  cell.number:SetPoint("TOPRIGHT", -4, -3)
+  cell.entries = {}
+  for i = 1, ENTRIES_PER_DAY do cell.entries[i] = CreateEntry(cell, i) end
+  return cell
+end
+
+local function RefreshCell(cell, day, raids, isToday)
+  cell.day = day
+  cell.number:SetText(day)
+  if isToday then cell.background:SetColorTexture(1, 0.82, 0, 0.18) else cell.background:SetColorTexture(1, 1, 1, 0.05) end
+
+  local paged = #raids > ENTRIES_PER_DAY
+  local perPage = paged and ENTRIES_PER_DAY - 1 or ENTRIES_PER_DAY
+  local offset = dayOffsets[day] or 0
+  if offset >= #raids then offset = 0 end
+  for i, entry in ipairs(cell.entries) do
+    entry.raid = i <= perPage and raids[offset + i] or nil
+    if entry.raid then
+      entry.text:SetText(entry.raid.name)
+    elseif paged and i == ENTRIES_PER_DAY then
+      local left = #raids - offset - perPage
+      entry.nextOffset = left > 0 and offset + perPage or 0
+      entry.text:SetText(left > 0 and string.format("%d more...", left) or "Back to first")
+    end
+    entry:SetShown(entry.raid ~= nil or (paged and i == ENTRIES_PER_DAY))
+  end
+end
+
+local function RefreshCalendar()
+  local firstDay = time({ year = shownYear, month = shownMonth, day = 1, hour = 12 })
+  monthText:SetText(date("%B %Y", firstDay))
+
+  local byDay = {}
+  for _, raid in ipairs(ns.db.raids) do
+    local t = date("*t", raid.start)
+    if t.year == shownYear and t.month == shownMonth then
+      byDay[t.day] = byDay[t.day] or {}
+      table.insert(byDay[t.day], raid)
+    end
+  end
+
+  local blanks = (date("*t", firstDay).wday + 5) % 7 -- days before the 1st in a week that starts on Monday
+  local days = 28
+  while days < 31 and date("*t", firstDay + days * 86400).month == shownMonth do days = days + 1 end
+  local today = date("*t")
+  for i = 1, 42 do
+    cells[i] = cells[i] or CreateCell(i)
+    local day = i - blanks
+    local inMonth = day >= 1 and day <= days
+    cells[i]:SetShown(inMonth)
+    if inMonth then
+      local raids = byDay[day] or {}
+      table.sort(raids, function(a, b) return a.start < b.start end)
+      RefreshCell(cells[i], day, raids, today.year == shownYear and today.month == shownMonth and today.day == day)
+    end
+  end
+end
+
+---------------------------------------------------------------------------
 -- Window
 ---------------------------------------------------------------------------
 
-function ns.Refresh()
-  if not (frame and frame:IsShown()) then return end
-  local db = ns.db
-  local loot, total = ns.VisibleLoot()
-
-  listScroll:SetShown(not showRaw)
-  emptyText:SetShown(not showRaw and #loot == 0)
-  rawScroll:SetShown(showRaw)
-  formatButton:SetShown(showRaw)
-  selectButton:SetShown(showRaw)
-  viewButton:SetText(showRaw and "Loot list" or "Raw data")
-
+local function RefreshReport(raid)
+  local loot, total = ns.VisibleLoot(raid)
   local status = string.format("Showing %d of %d items.", #loot, total)
-  if showRaw then
+  if view == "raw" then
     local text = ns.BuildReport(loot)
     if text ~= reportText then
       reportText = text
       editBox:SetText(text)
     end
-    formatButton:SetText(db.format == "csv" and "Format: CSV" or "Format: Tabs")
+    formatButton:SetText(ns.db.format == "csv" and "Format: CSV" or "Format: Tabs")
     status = status .. string.format(" Click Select all, then press %s.", COPY_KEY)
   else
     RefreshList(loot)
     emptyText:SetText(total == 0 and "No raid loot recorded yet." or "No recorded loot of this quality.")
+    emptyText:SetShown(#loot == 0)
+  end
+  if raid and raid.hidden then
+    status = status .. string.format("\n|cffff8800The game hid %d loot messages, so some items may be missing.|r", raid.hidden)
+  end
+  return status
+end
+
+function ns.Refresh()
+  if not (frame and frame:IsShown()) then return end
+  if selectedRaid and not tContains(ns.db.raids, selectedRaid) then selectedRaid = nil end -- deleted
+  local raid = ShownRaid()
+  local inCalendar, inRaw = view == "calendar", view == "raw"
+
+  calendar:SetShown(inCalendar)
+  listScroll:SetShown(view == "list")
+  rawScroll:SetShown(inRaw)
+  emptyText:Hide()
+  formatButton:SetShown(inRaw)
+  selectButton:SetShown(inRaw)
+  viewButton:SetShown(not inCalendar)
+  viewButton:SetText(inRaw and "Loot list" or "Raw data")
+  deleteButton:SetShown(not inCalendar and raid ~= nil)
+  qualityLabel:SetShown(not inCalendar)
+  for quality, button in pairs(qualityButtons) do
+    button:SetShown(not inCalendar)
+    button:SetChecked(quality == ns.db.minQuality)
   end
 
-  for quality, button in pairs(qualityButtons) do button:SetChecked(quality == db.minQuality) end
-  if db.hidden then
-    status = status .. string.format("\n|cffff8800The game hid %d loot messages, so some items may be missing.|r", db.hidden)
+  if inCalendar then
+    titleText:SetText("Raid Loot Report")
+    RefreshCalendar()
+    statusText:SetText(string.format("%d raids recorded. Click a raid to see its loot.", #ns.db.raids))
+  else
+    titleText:SetText(raid and "Raid Loot Report: " .. RaidTitle(raid) or "Raid Loot Report")
+    statusText:SetText(RefreshReport(raid))
   end
-  statusText:SetText(status)
 end
 
 function ns.Show()
@@ -250,10 +393,78 @@ local function SelectAll()
   editBox:HighlightText()
 end
 
-local function SetRaw(raw)
-  showRaw = raw
+function SetView(newView)
+  view = newView
   ns.Refresh()
-  if raw then SelectAll() else editBox:ClearFocus() end
+  if view == "raw" then SelectAll() else editBox:ClearFocus() end
+end
+
+local function OpenCalendar()
+  local t = date("*t", ShownRaid() and ShownRaid().start or time())
+  ShowMonth(t.year, t.month)
+  SetView("calendar")
+end
+
+StaticPopupDialogs.RAIDLOOTREPORT_DELETE =
+  DeleteDialog("Delete %s, with its loot and notes?", function(_, raid)
+    OpenCalendar()
+    ns.DeleteRaid(raid)
+  end)
+
+-- Draws a small calendar page showing today's date.
+local function CreateCalendarButton()
+  local b = CreateFrame("Button", nil, frame)
+  b:SetSize(22, 22)
+  local page = b:CreateTexture(nil, "BACKGROUND")
+  page:SetAllPoints()
+  page:SetColorTexture(0.93, 0.89, 0.78)
+  local band = b:CreateTexture(nil, "ARTWORK")
+  band:SetPoint("TOPLEFT")
+  band:SetPoint("TOPRIGHT")
+  band:SetHeight(6)
+  band:SetColorTexture(0.7, 0.12, 0.1)
+  local highlight = b:CreateTexture(nil, "HIGHLIGHT")
+  highlight:SetAllPoints()
+  highlight:SetColorTexture(1, 1, 1, 0.3)
+  local day = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  day:SetPoint("CENTER", 0, -3)
+  day:SetTextColor(0.15, 0.1, 0.05)
+  day:SetShadowOffset(0, 0)
+  b:SetScript("OnShow", function() day:SetText(date("*t").day) end)
+  day:SetText(date("*t").day)
+
+  b:SetScript("OnClick", function()
+    if view == "calendar" then SetView("list") else OpenCalendar() end
+  end)
+  b:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText("Raid calendar")
+    GameTooltip:Show()
+  end)
+  b:SetScript("OnLeave", GameTooltip_Hide)
+  return b
+end
+
+local function CreateCalendar()
+  calendar = CreateFrame("Frame", nil, frame)
+  calendar:SetPoint("TOPLEFT", 24, -32)
+  calendar:SetSize(CELL_WIDTH * 7, 46 + CELL_HEIGHT * 6)
+  monthText = calendar:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  monthText:SetPoint("TOP", 0, -4)
+
+  for _, arrow in ipairs({ { "<", -110, -1 }, { ">", 110, 1 } }) do
+    local b = CreateButton(arrow[1], 26, function()
+      ShowMonth(shownYear, shownMonth + arrow[3])
+      ns.Refresh()
+    end)
+    b:SetParent(calendar)
+    b:SetPoint("TOP", arrow[2], 0)
+  end
+  for i, name in ipairs(WEEKDAYS) do
+    local text = calendar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    text:SetPoint("TOP", calendar, "TOPLEFT", (i - 0.5) * CELL_WIDTH, -30)
+    text:SetText(name)
+  end
 end
 
 local function CreateScroll()
@@ -265,7 +476,7 @@ end
 
 function ns.CreateUI()
   frame = CreateFrame("Frame", "RaidLootReportFrame", UIParent, "BasicFrameTemplateWithInset")
-  frame:SetSize(FRAME_WIDTH, 420)
+  frame:SetSize(FRAME_WIDTH, 510)
   frame:SetPoint("CENTER")
   frame:SetFrameStrata("HIGH")
   frame:SetMovable(true)
@@ -277,13 +488,12 @@ function ns.CreateUI()
   frame:Hide()
   tinsert(UISpecialFrames, "RaidLootReportFrame") -- close with Escape
 
-  local title = frame.TitleText or frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  title:SetPoint("TOP", 0, -5)
-  title:SetText("Raid Loot Report")
+  titleText = frame.TitleText or frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  titleText:SetPoint("TOP", 0, -5)
 
-  local label = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  label:SetPoint("TOPLEFT", 16, -36)
-  label:SetText("Minimum quality:")
+  qualityLabel = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  qualityLabel:SetPoint("TOPLEFT", 16, -36)
+  qualityLabel:SetText("Minimum quality:")
 
   local x = 130
   for _, quality in ipairs(ns.QUALITIES) do
@@ -307,8 +517,10 @@ function ns.CreateUI()
     ns.db.format = ns.db.format == "csv" and "tsv" or "csv"
     ns.Refresh()
   end)
-  viewButton = CreateButton("", 90, function() SetRaw(not showRaw) end)
-  viewButton:SetPoint("TOPRIGHT", -14, -30)
+  viewButton = CreateButton("", 90, function() SetView(view == "raw" and "list" or "raw") end)
+  local calendarButton = CreateCalendarButton()
+  calendarButton:SetPoint("TOPRIGHT", -16, -30)
+  viewButton:SetPoint("RIGHT", calendarButton, "LEFT", -8, 0)
   formatButton:SetPoint("RIGHT", viewButton, "LEFT", -6, 0)
 
   listScroll = CreateScroll()
@@ -338,10 +550,18 @@ function ns.CreateUI()
   statusText:SetPoint("BOTTOMLEFT", 16, 14)
   statusText:SetJustifyH("LEFT")
 
-  local reset = CreateButton("Reset", 80, ns.ConfirmReset)
-  reset:SetPoint("BOTTOMRIGHT", -14, 14)
-  selectButton = CreateButton("Select all", 90, SelectAll)
-  selectButton:SetPoint("RIGHT", reset, "LEFT", -6, 0)
+  CreateCalendar()
 
-  frame:SetScript("OnShow", function() SetRaw(false) end) -- always open on the loot list
+  deleteButton = CreateButton("Delete raid", 90, function()
+    local raid = ShownRaid()
+    StaticPopup_Show("RAIDLOOTREPORT_DELETE", RaidTitle(raid), nil, raid)
+  end)
+  deleteButton:SetPoint("BOTTOMRIGHT", -14, 14)
+  selectButton = CreateButton("Select all", 90, SelectAll)
+  selectButton:SetPoint("RIGHT", deleteButton, "LEFT", -6, 0)
+
+  frame:SetScript("OnShow", function() -- always open on the latest raid's loot
+    selectedRaid = nil
+    SetView("list")
+  end)
 end

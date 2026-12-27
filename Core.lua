@@ -8,6 +8,7 @@ local ADDON, ns = ...
 
 local PREFIX = "|cffffd100RaidLootReport:|r "
 local LOWEST_QUALITY = 2  -- Uncommon
+local RAID_GAP = 6 * 3600 -- seconds without activity after which the same raid counts as a new one
 local MATCH_WINDOW = 60   -- seconds in which the two loot events can describe the same drop
 
 ns.QUALITIES = { 2, 3, 4 } -- Uncommon, Rare, Epic
@@ -36,6 +37,71 @@ end
 local function CurrentRaid()
   local name, instanceType = GetInstanceInfo()
   if instanceType == "raid" or (instanceType == "party" and IsInRaid()) then return Safe(name) end
+end
+
+-- Each visit to a raid is one entry in db.raids: { name, start, last, loot, bosses, lastBoss }.
+-- "last" is the time of the latest activity.
+local function AddRaid(name, start)
+  local raid = { name = name, start = start, last = start, loot = {}, bosses = {} }
+  table.insert(db.raids, raid)
+  return raid
+end
+
+-- The entry for the visit in progress, so coming back after a wipe or logout continues it.
+local function ActiveRaid(name)
+  local found
+  for _, raid in ipairs(db.raids) do
+    if raid.name == name and not raid.test and time() - raid.last <= RAID_GAP and (not found or raid.start >= found.start) then
+      found = raid
+    end
+  end
+  return found
+end
+
+-- Like ActiveRaid, but starts an entry if there is none, and marks it as active now.
+local function TouchRaid(name)
+  local raid = ActiveRaid(name) or AddRaid(name, time())
+  raid.last = time()
+  return raid
+end
+
+-- The most recent raid, or nil.
+function ns.LatestRaid()
+  local latest
+  for _, raid in ipairs(db.raids) do
+    if not latest or raid.last >= latest.last then latest = raid end
+  end
+  return latest
+end
+
+function ns.DeleteRaid(raid)
+  for i, r in ipairs(db.raids) do
+    if r == raid then table.remove(db.raids, i) break end
+  end
+  ns.Refresh()
+end
+
+function ns.DeleteAllRaids()
+  wipe(db.raids)
+  db.unreported = nil
+  ns.Refresh()
+  ns.Print("all raids deleted.")
+end
+
+-- Version 1.0 kept the loot of all raids in one list. Splits it into raids.
+local function MigrateLoot()
+  local raid
+  for _, r in ipairs(db.loot or {}) do
+    if not raid or raid.name ~= r.raid or r.time - raid.last > RAID_GAP then raid = AddRaid(r.raid, r.time) end
+    table.insert(raid.loot, r)
+    raid.last = r.time
+    if r.boss then
+      raid.bosses[r.boss] = true
+      raid.lastBoss = r.boss
+    end
+  end
+  if raid then raid.hidden = db.hidden end
+  db.loot, db.lastBoss, db.hidden = nil, nil, nil
 end
 
 ---------------------------------------------------------------------------
@@ -120,9 +186,9 @@ ns.ShortName = ShortName
 
 -- The game can report one drop through two events. Each event confirms at most one record made
 -- by the other, so two genuine drops of the same item to one player still count twice.
-local function ConfirmExisting(source, player, id)
-  for i = #db.loot, 1, -1 do
-    local r = db.loot[i]
+local function ConfirmExisting(raid, source, player, id)
+  for i = #raid.loot, 1, -1 do
+    local r = raid.loot[i]
     if time() - r.time > MATCH_WINDOW then return end
     if r.source ~= source and not r.confirmed and r.id == id and ShortName(r.player) == ShortName(player) then
       r.confirmed = true
@@ -131,33 +197,26 @@ local function ConfirmExisting(source, player, id)
   end
 end
 
-local function Record(source, link, quantity, player, class, boss)
-  local raid = CurrentRaid()
+local function Record(source, link, quantity, player, class)
+  local raidName = CurrentRaid()
   local id = ItemID(link)
-  if not raid or not id then return end
+  if not raidName or not id then return end
   local quality = ItemQuality(link)
   if quality and quality < LOWEST_QUALITY then return end -- an unknown quality is kept and resolved later
 
   player = player or UnitName("player")
-  local existing = ConfirmExisting(source, player, id)
+  local raid = TouchRaid(raidName)
+  local existing = ConfirmExisting(raid, source, player, id)
   if existing then
-    existing.boss = boss or existing.boss
+    if source == "encounter" then existing.boss = raid.lastBoss or existing.boss end
     existing.class = existing.class or class
   else
     if not class then class = Safe((UnitClass(player))) end
-    if not boss and db.lastBoss and db.lastBoss.raid == raid then boss = db.lastBoss.name end
-    table.insert(db.loot, { time = time(), raid = raid, boss = boss, player = player, class = class,
+    table.insert(raid.loot, { time = time(), raid = raidName, boss = raid.lastBoss, player = player, class = class,
       link = link, id = id, quality = quality, quantity = quantity, source = source })
     db.unreported = true
   end
   ns.Refresh()
-end
-
-function ns.Reset()
-  wipe(db.loot)
-  db.lastBoss, db.unreported, db.hidden = nil, nil, nil
-  ns.Refresh()
-  ns.Print("report cleared.")
 end
 
 ---------------------------------------------------------------------------
@@ -176,10 +235,10 @@ local function Row(values, csv)
   return table.concat(cells, csv and "," or "\t")
 end
 
--- Returns the records that pass the minimum quality, and how many are recorded in total.
-function ns.VisibleLoot()
+-- Returns the raid's records that pass the minimum quality, and how many it has in total.
+function ns.VisibleLoot(raid)
   local visible, total = {}, 0
-  for _, r in ipairs(db.loot) do
+  for _, r in ipairs(raid and raid.loot or {}) do
     r.quality = r.quality or ItemQuality(r.link)
     if not r.quality or r.quality >= LOWEST_QUALITY then total = total + 1 end
     if not r.quality or r.quality >= db.minQuality then table.insert(visible, r) end
@@ -204,7 +263,7 @@ local function ShowIfRaidOver()
   if not (db.autoShow and db.unreported) or CurrentRaid() or UnitIsDeadOrGhost("player") then return end
   if InCombatLockdown() then return end -- PLAYER_REGEN_ENABLED tries again
   db.unreported = nil
-  if #ns.VisibleLoot() > 0 then ns.Show() end
+  if #ns.VisibleLoot(ns.LatestRaid()) > 0 then ns.Show() end
 end
 
 ---------------------------------------------------------------------------
@@ -220,7 +279,8 @@ function handlers.ADDON_LOADED(name)
   RaidLootReportDB = RaidLootReportDB or {}
   db = RaidLootReportDB
   ns.db = db
-  db.loot = db.loot or {}
+  db.raids = db.raids or {}
+  MigrateLoot()
   db.minQuality = db.minQuality or 3
   db.format = db.format or "tsv"
   if db.autoShow == nil then db.autoShow = true end
@@ -232,10 +292,6 @@ function handlers.PLAYER_ENTERING_WORLD()
   local raid = CurrentRaid()
   if raid and raid ~= lastRaid then
     ns.Print(string.format("recording loot in %s.", raid))
-    local last = db.loot[#db.loot]
-    if last and (last.raid ~= raid or time() - last.time > 6 * 3600) then
-      ns.Print(string.format("the report still holds %d earlier items. Type /rlr reset to start fresh.", #db.loot))
-    end
   end
   if raid then lastRaid = raid end
   C_Timer.After(3, ShowIfRaidOver)
@@ -246,14 +302,23 @@ handlers.PLAYER_UNGHOST = ShowIfRaidOver
 
 function handlers.ENCOUNTER_END(_, encounterName, _, _, success)
   encounterName = Safe(encounterName)
-  local raid = CurrentRaid()
-  if Safe(success) == 1 and encounterName and raid then db.lastBoss = { name = encounterName, raid = raid } end
+  local name = CurrentRaid()
+  if Safe(success) ~= 1 or not encounterName or not name then return end
+  local raid = ActiveRaid(name)
+  -- A boss dies once per raid, so killing it again means this is a new one.
+  if raid and raid.bosses[encounterName] then AddRaid(name, time()) end
+  raid = TouchRaid(name)
+  raid.bosses[encounterName] = true
+  raid.lastBoss = encounterName
+  ns.Refresh()
 end
 
 function handlers.CHAT_MSG_LOOT(text)
-  if not CurrentRaid() then return end
+  local name = CurrentRaid()
+  if not name then return end
   if not Safe(text) then
-    db.hidden = (db.hidden or 0) + 1
+    local raid = TouchRaid(name)
+    raid.hidden = (raid.hidden or 0) + 1
     ns.Refresh()
     return
   end
@@ -265,8 +330,7 @@ function handlers.ENCOUNTER_LOOT_RECEIVED(_, _, link, quantity, player, classFil
   link, player, classFile = Safe(link), Safe(player), Safe(classFile)
   if not link or not player or not ItemID(link) then return end
   local names = LOCALIZED_CLASS_NAMES_MALE
-  local boss = db.lastBoss and db.lastBoss.raid == CurrentRaid() and db.lastBoss.name or nil
-  Record("encounter", link, Safe(quantity) or 1, player, classFile and names and names[classFile], boss)
+  Record("encounter", link, Safe(quantity) or 1, player, classFile and names and names[classFile])
 end
 
 for event in pairs(handlers) do events:RegisterEvent(event) end
@@ -285,7 +349,12 @@ SlashCmdList.RAIDLOOTREPORT = function(arg)
   if arg == "" then
     ns.Toggle()
   elseif arg == "reset" then
-    ns.ConfirmReset()
+    ns.ConfirmDeleteAll()
+  elseif arg == "test" then
+    local count, year = ns.AddTestData()
+    ns.Print(string.format("added %d test raids to December %d. /rlr cleartest removes them.", count, year))
+  elseif arg == "cleartest" then
+    ns.Print(string.format("removed %d test raids.", ns.ClearTestData()))
   elseif QUALITY_ARGS[arg] then
     db.minQuality = QUALITY_ARGS[arg]
     ns.Refresh()
@@ -294,6 +363,6 @@ SlashCmdList.RAIDLOOTREPORT = function(arg)
     db.autoShow = not db.autoShow
     ns.Print("opening the report when you leave a raid is " .. (db.autoShow and "on." or "off."))
   else
-    ns.Print("/rlr (open), /rlr uncommon | rare | epic, /rlr reset, /rlr auto")
+    ns.Print("/rlr (open), /rlr uncommon | rare | epic, /rlr reset, /rlr auto, /rlr test, /rlr cleartest")
   end
 end

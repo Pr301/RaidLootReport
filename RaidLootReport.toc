@@ -7,4 +7,5 @@
 ## AddonCompartmentFunc: RaidLootReport_Toggle
 
 Core.lua
+TestData.lua
 UI.lua
