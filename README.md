@@ -8,7 +8,7 @@ Copy this folder into `World of Warcraft/_forever_/Interface/AddOns/RaidLootRepo
 
 ## Usage
 
-Loot is recorded automatically while you're in a raid instance, or in a dungeon with a raid group. The report opens when you leave the raid. Every raid is kept separately, including after a logout, until you delete it.
+Loot is recorded automatically while you're in a raid instance, or in a dungeon with a raid group. Type `/rlr` to open the report, or turn on opening it when you leave a raid in the options. Every raid is kept separately, including after a logout, until you delete it.
 
 Items are listed under the last boss killed, with item names in their quality color and player names in their class color. Hover over an item for its tooltip, or Shift-click it to link it in chat.
 
@@ -18,7 +18,7 @@ The window opens on your latest raid. The calendar icon in the top right shows e
 
 Coming back to the same raid within 6 hours continues it. After that, or when a boss you already killed there dies again, a new raid starts.
 
-**Options** has the guild sync settings and the list of raids to track. Unticked raids aren't recorded or received; raids you already have are kept.
+**Options** has the guild sync settings, opening the report when you leave a raid (off by default), and the list of raids to track. Unticked raids aren't recorded or received; raids you already have are kept.
 
 For a spreadsheet, press **Raw data**. The text is already selected, so press Cmd+C (Mac) or Ctrl+C (Windows) and paste into cell A1. **Format** switches between tabs, which paste straight into columns in Google Sheets, Excel and Numbers, and CSV.
 
@@ -34,6 +34,7 @@ The last two columns are formulas: **Icon** shows the item's icon, loaded from B
 | `/rlr auto` | Turn opening the report when you leave a raid on or off |
 | `/rlr test` | Add 4 dummy raids on 22, 23 (two) and 24 December |
 | `/rlr cleartest` | Remove the dummy raids, and nothing else |
+| `/rlr help` | List the commands in chat |
 
 The minimum quality only filters the report. Everything Uncommon or better is recorded, so you can change it afterwards.
 

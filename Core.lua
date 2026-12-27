@@ -412,11 +412,12 @@ function ns.BuildReport(loot)
   return table.concat(lines, "\n")
 end
 
--- Opens the report once you've left the raid with loot you haven't been shown yet.
+-- If that's turned on, opens the report once you've left the raid with loot you haven't been shown yet.
 local function ShowIfRaidOver()
-  if not (db.autoShow and db.unreported) or CurrentRaid() or UnitIsDeadOrGhost("player") then return end
+  if not db.unreported or CurrentRaid() or UnitIsDeadOrGhost("player") then return end
   if InCombatLockdown() then return end -- PLAYER_REGEN_ENABLED tries again
   db.unreported = nil
+  if not db.openAfterRaid then return end
   local raid = ns.LatestRaid(true)
   if #ns.VisibleLoot(raid) > 0 then ns.Show(raid) end
 end
@@ -444,7 +445,8 @@ function handlers.ADDON_LOADED(name)
   UpgradeRaids()
   db.minQuality = db.minQuality or 3
   db.format = db.format or "tsv"
-  if db.autoShow == nil then db.autoShow = true end
+  db.openAfterRaid = db.openAfterRaid or false
+  db.autoShow = nil -- the same setting up to version 1.1.0, which was on by default
   ns.CreateUI()
   events:UnregisterEvent("ADDON_LOADED")
 end
@@ -504,6 +506,18 @@ events:SetScript("OnEvent", function(_, event, ...) handlers[event](...) end)
 -- Slash commands
 ---------------------------------------------------------------------------
 
+local COMMANDS = {
+  { "/rlr", "open or close the report" },
+  { "/rlr options", "open the options: guild sync, auto-open and raids to track" },
+  { "/rlr sync", "check guild members for missing raids now" },
+  { "/rlr uncommon, rare or epic", "set the minimum quality shown in the report" },
+  { "/rlr auto", "turn opening the report when you leave a raid on or off" },
+  { "/rlr reset", "delete all recorded raids, after a confirmation" },
+  { "/rlr test", "add 4 dummy raids to try the addon with" },
+  { "/rlr cleartest", "remove the dummy raids" },
+  { "/rlr help", "show this list" },
+}
+
 local QUALITY_ARGS = { uncommon = 2, rare = 3, epic = 4 }
 
 SLASH_RAIDLOOTREPORT1 = "/rlr"
@@ -528,9 +542,11 @@ SlashCmdList.RAIDLOOTREPORT = function(arg)
     ns.Refresh()
     ns.Print(string.format("reporting %s and better.", ns.QualityName(db.minQuality)))
   elseif arg == "auto" then
-    db.autoShow = not db.autoShow
-    ns.Print("opening the report when you leave a raid is " .. (db.autoShow and "on." or "off."))
+    db.openAfterRaid = not db.openAfterRaid
+    ns.Refresh()
+    ns.Print("opening the report when you leave a raid is " .. (db.openAfterRaid and "on." or "off."))
   else
-    ns.Print("/rlr (open), /rlr options, /rlr sync, /rlr uncommon | rare | epic, /rlr reset, /rlr auto, /rlr test, /rlr cleartest")
+    ns.Print("commands:")
+    for _, command in ipairs(COMMANDS) do print("  |cffffd100" .. command[1] .. "|r - " .. command[2]) end
   end
 end
