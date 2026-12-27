@@ -1,11 +1,12 @@
 ## Interface: 16001
 ## Title: Raid Loot Report
-## Notes: Records raid loot and gives a report you can paste into a spreadsheet.
+## Notes: Records raid loot and gives a report you can paste into a spreadsheet. Shares guild raids with guild members.
 ## Author: pulsar
-## Version: 1.0.0
+## Version: 1.1.0
 ## SavedVariablesPerCharacter: RaidLootReportDB
 ## AddonCompartmentFunc: RaidLootReport_Toggle
 
 Core.lua
+Sync.lua
 TestData.lua
 UI.lua

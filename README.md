@@ -12,17 +12,21 @@ Loot is recorded automatically while you're in a raid instance, or in a dungeon 
 
 Items are listed under the last boss killed, with item names in their quality color and player names in their class color. Hover over an item for its tooltip, or Shift-click it to link it in chat.
 
-To add a note to an item, click **Add note** and type. Notes save as you type, and Enter or Escape leaves the box. They're the last column of the raw data. Deleting a raid deletes its notes too.
+To add a note to an item, click **Add note** and type. Notes save as you type, and Enter or Escape leaves the box. Everyone has their own note per item, shown as `Name: note`; hover to read them all. They share the last column of the raw data. Deleting a raid deletes its notes too.
 
 The window opens on your latest raid. The calendar icon in the top right shows every recorded raid on the day it started; click one to see its loot. **Raw data** and **Delete raid** apply to the raid you're looking at.
 
 Coming back to the same raid within 6 hours continues it. After that, or when a boss you already killed there dies again, a new raid starts.
+
+**Options** has the guild sync settings and the list of raids to track. Unticked raids aren't recorded or received; raids you already have are kept.
 
 For a spreadsheet, press **Raw data**. The text is already selected, so press Cmd+C (Mac) or Ctrl+C (Windows) and paste into cell A1. **Format** switches between tabs, which paste straight into columns in Google Sheets, Excel and Numbers, and CSV.
 
 | Command | What it does |
 | --- | --- |
 | `/rlr` | Open or close the report |
+| `/rlr options` | Open the options |
+| `/rlr sync` | Check guild members for missing raids now |
 | `/rlr uncommon`, `rare`, `epic` | Set the minimum quality (default: rare) |
 | `/rlr reset` | Delete all recorded raids, after a confirmation |
 | `/rlr auto` | Turn opening the report when you leave a raid on or off |
@@ -30,6 +34,16 @@ For a spreadsheet, press **Raw data**. The text is already selected, so press Cm
 | `/rlr cleartest` | Remove the dummy raids, and nothing else |
 
 The minimum quality only filters the report. Everything Uncommon or better is recorded, so you can change it afterwards.
+
+## Guild sync
+
+Raids where more than half of the group is in your guild are shared with guild members who have the addon, whether or not they were there. This happens by itself after you log in, leave a raid or write a note, with anyone online at that time. Copies of the same raid are merged, so loot that one person's game missed is filled in from the others.
+
+- Only raids from the last 30 days are synced. Older ones you already have are kept. The option to sync all raids asks your guild members for older ones too, which can be slow or fail with a lot of data.
+- The game blocks addon messages inside instances, so nothing is sent until you're out.
+- Deleting a raid only deletes your own copy, and syncing doesn't bring it back.
+- Any guild member could send false data with a modified addon, so treat reports as shared notes rather than proof.
+- Raids recorded before version 1.1 aren't sent, because they don't say which guild they belong to.
 
 ## Limits
 

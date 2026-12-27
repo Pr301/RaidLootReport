@@ -15,6 +15,11 @@ ns.QUALITIES = { 2, 3, 4 } -- Uncommon, Rare, Epic
 ns.COLUMNS = { "Date", "Time", "Raid", "Last boss", "Player", "Class", "Item", "Quality",
   "Item level", "Slot", "Quantity", "Item ID", "Note" }
 
+-- Raids that can be chosen before you've visited them; others are added on your first visit.
+-- Map ID -> English name, used if the game can't give a localized one.
+local KNOWN_RAIDS = { [409] = "Molten Core", [249] = "Onyxia's Lair", [469] = "Blackwing Lair",
+  [309] = "Zul'Gurub", [509] = "Ruins of Ahn'Qiraj", [531] = "Temple of Ahn'Qiraj", [533] = "Naxxramas" }
+
 local db
 
 function ns.Print(msg) print(PREFIX .. msg) end
@@ -33,60 +38,182 @@ end
 -- Raid state
 ---------------------------------------------------------------------------
 
--- Name of the raid you're in, or nil. A raid group inside a dungeon counts too.
+local function ShortName(name)
+  return (name:gsub("%-.*$", ""))
+end
+ns.ShortName = ShortName
+
+-- Name and map ID of the raid you're in, or nil. A raid group inside a dungeon counts too.
 local function CurrentRaid()
-  local name, instanceType = GetInstanceInfo()
-  if instanceType == "raid" or (instanceType == "party" and IsInRaid()) then return Safe(name) end
+  local name, instanceType, _, _, _, _, _, mapID = GetInstanceInfo()
+  if instanceType == "raid" or (instanceType == "party" and IsInRaid()) then return Safe(name), Safe(mapID) end
+end
+ns.CurrentRaid = CurrentRaid
+
+function ns.IsTracked(mapID, name)
+  return not (mapID and db.untracked[mapID] or name and db.untracked[name])
 end
 
--- Each visit to a raid is one entry in db.raids: { name, start, last, loot, bosses, lastBoss }.
--- "last" is the time of the latest activity.
-local function AddRaid(name, start)
-  local raid = { name = name, start = start, last = start, loot = {}, bosses = {} }
+-- Like CurrentRaid, but nil if you chose not to track that raid.
+local function TrackedRaid()
+  local name, mapID = CurrentRaid()
+  if name and ns.IsTracked(mapID, name) then return name, mapID end
+end
+
+-- Remembers a raid so that it can be chosen in the options.
+function ns.RememberRaid(mapID, name)
+  if name then db.seenRaids[mapID or name] = name end
+end
+
+-- Returns { key, name } for each raid that can be tracked, by name.
+function ns.TrackableRaids()
+  local names, list = {}, {}
+  for mapID, name in pairs(KNOWN_RAIDS) do
+    local localized = GetRealZoneText(mapID)
+    names[mapID] = localized and localized ~= "" and localized or name
+  end
+  for key, name in pairs(db.seenRaids) do names[key] = name end
+  for key, name in pairs(names) do table.insert(list, { key = key, name = name }) end
+  table.sort(list, function(a, b) return a.name < b.name end)
+  return list
+end
+
+function ns.PlayerFullName()
+  return UnitName("player") .. "-" .. GetRealmName():gsub("[%s%-]", "")
+end
+
+function ns.NewID()
+  return string.format("%08x", math.random(0, 2 ^ 31 - 1))
+end
+
+-- Each visit to a raid is one entry in db.raids:
+--   name, mapID, start, last (time of the latest activity)
+--   loot      list of records, see Record
+--   bosses    boss name -> time of the kill, or true if that's unknown
+--   members   short name -> true for everyone seen in the group
+--   guild     name of the guild most of the group is in; only such raids are synced
+--   mine      true if this character recorded it, from: who it was received from otherwise
+--   id, ids   ID shared with guild members, and all IDs it has had (see Sync.lua)
+local function AddRaid(name, start, mapID)
+  local id = ns.NewID()
+  local raid = { id = id, ids = { [id] = true }, name = name, mapID = mapID, start = start, last = start,
+    loot = {}, bosses = {}, members = {}, mine = true }
   table.insert(db.raids, raid)
   return raid
 end
 
 -- The entry for the visit in progress, so coming back after a wipe or logout continues it.
-local function ActiveRaid(name)
+local function ActiveRaid(name, mapID)
   local found
   for _, raid in ipairs(db.raids) do
-    if raid.name == name and not raid.test and time() - raid.last <= RAID_GAP and (not found or raid.start >= found.start) then
+    local same = raid.name == name or (mapID and raid.mapID == mapID)
+    if same and raid.mine and time() - raid.last <= RAID_GAP and (not found or raid.start >= found.start) then
       found = raid
     end
   end
   return found
 end
 
+-- Notes who is in the group, and whether it's a guild raid.
+local function UpdateMembers(raid)
+  local total, guildMembers = math.max(GetNumGroupMembers(), 1), IsInGuild() and 1 or 0 -- counting you
+  local unit = IsInRaid() and "raid" or "party"
+  raid.members[UnitName("player")] = true
+  for i = 1, total do
+    local name = Safe((UnitName(unit .. i)))
+    if name and name ~= UnitName("player") then
+      raid.members[ShortName(name)] = true
+      if Safe(UnitIsInMyGuild(unit .. i)) then guildMembers = guildMembers + 1 end
+    end
+  end
+  if guildMembers * 2 > total then raid.guild = Safe((GetGuildInfo("player"))) or raid.guild end
+end
+
 -- Like ActiveRaid, but starts an entry if there is none, and marks it as active now.
-local function TouchRaid(name)
-  local raid = ActiveRaid(name) or AddRaid(name, time())
+local function TouchRaid(name, mapID)
+  local raid = ActiveRaid(name, mapID) or AddRaid(name, time(), mapID)
   raid.last = time()
+  UpdateMembers(raid)
   return raid
 end
 
--- The most recent raid, or nil.
-function ns.LatestRaid()
+-- The most recent raid, or nil. With mineOnly, skips raids received from guild members.
+function ns.LatestRaid(mineOnly)
   local latest
   for _, raid in ipairs(db.raids) do
-    if not latest or raid.last >= latest.last then latest = raid end
+    if (raid.mine or not mineOnly) and (not latest or raid.last >= latest.last) then latest = raid end
   end
   return latest
 end
 
+-- Keeps what's needed to recognize a deleted raid, so that syncing doesn't bring it back.
+local function RememberDeleted(raid)
+  if raid.test then return end
+  table.insert(db.deleted, { ids = raid.ids, name = raid.name, mapID = raid.mapID, start = raid.start,
+    last = raid.last, bosses = raid.bosses, members = ns.Roster(raid) })
+end
+
 function ns.DeleteRaid(raid)
   for i, r in ipairs(db.raids) do
-    if r == raid then table.remove(db.raids, i) break end
+    if r == raid then
+      table.remove(db.raids, i)
+      RememberDeleted(raid)
+      break
+    end
   end
   ns.Refresh()
 end
 
 function ns.DeleteAllRaids()
+  for _, raid in ipairs(db.raids) do RememberDeleted(raid) end
   wipe(db.raids)
   db.unreported = nil
   ns.Refresh()
   ns.Print("all raids deleted.")
 end
+
+---------------------------------------------------------------------------
+-- Notes
+---------------------------------------------------------------------------
+
+-- Each player has one note per item: r.notes[full name] = { text, time, class }. A cleared note
+-- stays as empty text, so that clearing it reaches guild members too.
+
+function ns.OwnNote(r)
+  local note = r.notes and r.notes[ns.PlayerFullName()]
+  return note and note.text or ""
+end
+
+function ns.SetOwnNote(r, text)
+  text = text:gsub("[|%c]", ""):match("^%s*(.-)%s*$")
+  if text == ns.OwnNote(r) then return end
+  local me = ns.PlayerFullName()
+  r.notes = r.notes or {}
+  local previous = r.notes[me]
+  local _, class = UnitClass("player")
+  r.notes[me] = { text = text, class = class, time = math.max(time(), previous and previous.time + 1 or 0) }
+  ns.ScheduleSync(30)
+end
+
+-- Returns { name, text, class } for each note on the item, by name.
+function ns.Notes(r)
+  local list = {}
+  for author, note in pairs(r.notes or {}) do
+    if note.text ~= "" then table.insert(list, { name = ShortName(author), text = note.text, class = note.class }) end
+  end
+  table.sort(list, function(a, b) return a.name < b.name end)
+  return list
+end
+
+local function NotesText(r)
+  local parts = {}
+  for i, note in ipairs(ns.Notes(r)) do parts[i] = note.name .. ": " .. note.text end
+  return table.concat(parts, "; ")
+end
+
+---------------------------------------------------------------------------
+-- Upgrading saved data
+---------------------------------------------------------------------------
 
 -- Version 1.0 kept the loot of all raids in one list. Splits it into raids.
 local function MigrateLoot()
@@ -102,6 +229,29 @@ local function MigrateLoot()
   end
   if raid then raid.hidden = db.hidden end
   db.loot, db.lastBoss, db.hidden = nil, nil, nil
+end
+
+-- Fills in what earlier versions didn't store.
+local function UpgradeRaids()
+  local mapIDs = {}
+  for _, raid in ipairs(ns.TrackableRaids()) do
+    if type(raid.key) == "number" then mapIDs[raid.name] = raid.key end
+  end
+  for _, raid in ipairs(db.raids) do
+    raid.id = raid.id or ns.NewID()
+    raid.ids = raid.ids or { [raid.id] = true }
+    raid.members = raid.members or {}
+    raid.mapID = raid.mapID or mapIDs[raid.name]
+    if raid.mine == nil and not raid.from and not raid.test then raid.mine = true end
+    for _, r in ipairs(raid.loot) do
+      if r.note then
+        local text = r.note:gsub("[|%c]", "")
+        local _, class = UnitClass("player")
+        r.notes = { [ns.PlayerFullName()] = { text = text, time = r.time, class = class } }
+        r.note = nil
+      end
+    end
+  end
 end
 
 ---------------------------------------------------------------------------
@@ -179,11 +329,6 @@ local function ItemID(link) return tonumber(link:match("|Hitem:(%d+)")) end
 -- Recording
 ---------------------------------------------------------------------------
 
-local function ShortName(name)
-  return (name:gsub("%-.*$", ""))
-end
-ns.ShortName = ShortName
-
 -- The game can report one drop through two events. Each event confirms at most one record made
 -- by the other, so two genuine drops of the same item to one player still count twice.
 local function ConfirmExisting(raid, source, player, id)
@@ -198,14 +343,14 @@ local function ConfirmExisting(raid, source, player, id)
 end
 
 local function Record(source, link, quantity, player, class)
-  local raidName = CurrentRaid()
+  local raidName, mapID = TrackedRaid()
   local id = ItemID(link)
   if not raidName or not id then return end
   local quality = ItemQuality(link)
   if quality and quality < LOWEST_QUALITY then return end -- an unknown quality is kept and resolved later
 
   player = player or UnitName("player")
-  local raid = TouchRaid(raidName)
+  local raid = TouchRaid(raidName, mapID)
   local existing = ConfirmExisting(raid, source, player, id)
   if existing then
     if source == "encounter" then existing.boss = raid.lastBoss or existing.boss end
@@ -253,7 +398,7 @@ function ns.BuildReport(loot)
   for _, r in ipairs(loot) do
     table.insert(lines, Row({ date("%Y-%m-%d", r.time), date("%H:%M:%S", r.time), r.raid, r.boss,
       r.player, r.class, ns.ItemName(r.link), ns.QualityName(r.quality),
-      (C_Item.GetDetailedItemLevelInfo(r.link)), ns.ItemSlot(r.id), r.quantity, r.id, r.note }, csv))
+      (C_Item.GetDetailedItemLevelInfo(r.link)), ns.ItemSlot(r.id), r.quantity, r.id, NotesText(r) }, csv))
   end
   return table.concat(lines, "\n")
 end
@@ -263,7 +408,8 @@ local function ShowIfRaidOver()
   if not (db.autoShow and db.unreported) or CurrentRaid() or UnitIsDeadOrGhost("player") then return end
   if InCombatLockdown() then return end -- PLAYER_REGEN_ENABLED tries again
   db.unreported = nil
-  if #ns.VisibleLoot(ns.LatestRaid()) > 0 then ns.Show() end
+  local raid = ns.LatestRaid(true)
+  if #ns.VisibleLoot(raid) > 0 then ns.Show(raid) end
 end
 
 ---------------------------------------------------------------------------
@@ -273,6 +419,7 @@ end
 local events = CreateFrame("Frame")
 local handlers = {}
 local lastRaid
+local inRaid = true -- so that logging in outside a raid counts as leaving one
 
 function handlers.ADDON_LOADED(name)
   if name ~= ADDON then return end
@@ -280,7 +427,12 @@ function handlers.ADDON_LOADED(name)
   db = RaidLootReportDB
   ns.db = db
   db.raids = db.raids or {}
+  db.untracked = db.untracked or {} -- map ID or name -> true
+  db.seenRaids = db.seenRaids or {} -- map ID or name -> name
+  db.deleted = db.deleted or {}
+  if db.sync == nil then db.sync = true end
   MigrateLoot()
+  UpgradeRaids()
   db.minQuality = db.minQuality or 3
   db.format = db.format or "tsv"
   if db.autoShow == nil then db.autoShow = true end
@@ -289,11 +441,14 @@ function handlers.ADDON_LOADED(name)
 end
 
 function handlers.PLAYER_ENTERING_WORLD()
-  local raid = CurrentRaid()
+  local raid, mapID = CurrentRaid()
   if raid and raid ~= lastRaid then
-    ns.Print(string.format("recording loot in %s.", raid))
+    ns.RememberRaid(mapID, raid)
+    ns.Print(string.format(TrackedRaid() and "recording loot in %s." or "not tracking %s. You can change that in /rlr options.", raid))
   end
   if raid then lastRaid = raid end
+  if inRaid and not raid then ns.ScheduleSync(15) end
+  inRaid = raid ~= nil
   C_Timer.After(3, ShowIfRaidOver)
 end
 
@@ -302,22 +457,22 @@ handlers.PLAYER_UNGHOST = ShowIfRaidOver
 
 function handlers.ENCOUNTER_END(_, encounterName, _, _, success)
   encounterName = Safe(encounterName)
-  local name = CurrentRaid()
+  local name, mapID = TrackedRaid()
   if Safe(success) ~= 1 or not encounterName or not name then return end
-  local raid = ActiveRaid(name)
+  local raid = ActiveRaid(name, mapID)
   -- A boss dies once per raid, so killing it again means this is a new one.
-  if raid and raid.bosses[encounterName] then AddRaid(name, time()) end
-  raid = TouchRaid(name)
-  raid.bosses[encounterName] = true
+  if raid and raid.bosses[encounterName] then AddRaid(name, time(), mapID) end
+  raid = TouchRaid(name, mapID)
+  raid.bosses[encounterName] = time()
   raid.lastBoss = encounterName
   ns.Refresh()
 end
 
 function handlers.CHAT_MSG_LOOT(text)
-  local name = CurrentRaid()
+  local name, mapID = TrackedRaid()
   if not name then return end
   if not Safe(text) then
-    local raid = TouchRaid(name)
+    local raid = TouchRaid(name, mapID)
     raid.hidden = (raid.hidden or 0) + 1
     ns.Refresh()
     return
@@ -350,6 +505,10 @@ SlashCmdList.RAIDLOOTREPORT = function(arg)
     ns.Toggle()
   elseif arg == "reset" then
     ns.ConfirmDeleteAll()
+  elseif arg == "options" then
+    ns.ShowOptions()
+  elseif arg == "sync" then
+    ns.SyncNow()
   elseif arg == "test" then
     local count, year = ns.AddTestData()
     ns.Print(string.format("added %d test raids to December %d. /rlr cleartest removes them.", count, year))
@@ -363,6 +522,6 @@ SlashCmdList.RAIDLOOTREPORT = function(arg)
     db.autoShow = not db.autoShow
     ns.Print("opening the report when you leave a raid is " .. (db.autoShow and "on." or "off."))
   else
-    ns.Print("/rlr (open), /rlr uncommon | rare | epic, /rlr reset, /rlr auto, /rlr test, /rlr cleartest")
+    ns.Print("/rlr (open), /rlr options, /rlr sync, /rlr uncommon | rare | epic, /rlr reset, /rlr auto, /rlr test, /rlr cleartest")
   end
 end

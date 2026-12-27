@@ -11,8 +11,10 @@ local frame, titleText, statusText, viewButton, deleteButton, qualityLabel
 local listScroll, listContent, emptyText             -- loot list
 local rawScroll, editBox, formatButton, selectButton -- raw data
 local calendar, monthText                            -- calendar
+local optionsScroll, optionsContent, optionsButton, syncCheck, syncAllCheck, syncText -- options
+local raidChecks = {}
 local qualityButtons, rows, headers, cells = {}, {}, {}, {}
-local view = "list" -- "list", "raw" or "calendar"
+local view = "list" -- "list", "raw", "calendar" or "options"
 local selectedRaid  -- raid picked in the calendar; nil shows the latest one
 local shownYear, shownMonth
 local dayOffsets = {} -- day of the month -> first raid shown, for days with more raids than fit
@@ -37,6 +39,30 @@ StaticPopupDialogs.RAIDLOOTREPORT_DELETE_ALL =
   DeleteDialog("Delete all recorded raids, with their loot and notes?", function() ns.DeleteAllRaids() end)
 
 function ns.ConfirmDeleteAll() StaticPopup_Show("RAIDLOOTREPORT_DELETE_ALL") end
+
+StaticPopupDialogs.RAIDLOOTREPORT_SYNC_ALL = {
+  text = "Sync raids of any age? With a lot of data this can take a long time, and it may fail or stay incomplete if you or the sender log out or enter an instance.",
+  button1 = YES,
+  button2 = NO,
+  OnAccept = function()
+    ns.db.syncAll = true
+    ns.Refresh()
+    ns.SyncNow()
+  end,
+  OnCancel = function() ns.Refresh() end,
+  timeout = 0,
+  whileDead = true,
+  hideOnEscape = true,
+  preferredIndex = 3,
+}
+
+local function CreateButton(text, width, onClick)
+  local b = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+  b:SetSize(width, 22)
+  b:SetText(text)
+  b:SetScript("OnClick", onClick)
+  return b
+end
 
 local function ShownRaid() return selectedRaid or ns.LatestRaid() end
 
@@ -69,11 +95,19 @@ local function CreateText(parent, font, x, width)
   return text
 end
 
--- An edit box that saves to the row's record as you type.
+local function ColorName(name, classFile)
+  local color = classFile and RAID_CLASS_COLORS[classFile]
+  if not color then return name end
+  return string.format("|cff%02x%02x%02x%s|r", math.floor(color.r * 255), math.floor(color.g * 255),
+    math.floor(color.b * 255), name)
+end
+
+-- Shows everyone's notes on one line. While you type, it's an edit box with only your own note,
+-- which saves as you type.
 local function CreateNoteBox(row)
   local box = CreateFrame("EditBox", nil, row)
-  box:SetPoint("LEFT", 540, 0)
-  box:SetSize(204, 22)
+  box:SetPoint("LEFT", 480, 0)
+  box:SetSize(264, 22)
   box:SetFontObject(GameFontHighlightSmall)
   box:SetTextInsets(6, 6, 0, 0)
   box:SetAutoFocus(false)
@@ -81,48 +115,54 @@ local function CreateNoteBox(row)
   local background = box:CreateTexture(nil, "BACKGROUND")
   background:SetAllPoints()
   background:SetColorTexture(1, 1, 1, 0.05)
-  local hint = CreateText(box, "GameFontDisableSmall", 6, 192)
-  hint:SetText("Add note")
+  box.summary = CreateText(box, "GameFontHighlightSmall", 6, 252)
 
-  local function UpdateHint() hint:SetShown(box:GetText() == "" and not box:HasFocus()) end
-  box:SetScript("OnTextChanged", function(self, userInput)
-    if userInput and row.record then
-      local note = self:GetText():match("^%s*(.-)%s*$")
-      row.record.note = note ~= "" and note or nil
+  function box:ShowNotes()
+    local parts = {}
+    for i, note in ipairs(row.record and ns.Notes(row.record) or {}) do
+      parts[i] = ColorName(note.name, note.class) .. ": " .. note.text
     end
-    UpdateHint()
+    self.summary:SetText(#parts > 0 and table.concat(parts, ", ") or "|cff808080Add note|r")
+    self.summary:SetShown(not self:HasFocus())
+  end
+
+  box:SetScript("OnTextChanged", function(self, userInput)
+    if userInput and row.record then ns.SetOwnNote(row.record, self:GetText()) end
   end)
-  box:SetScript("OnEditFocusGained", function()
+  box:SetScript("OnEditFocusGained", function(self)
     GameTooltip:Hide()
-    UpdateHint()
+    self:SetText(row.record and ns.OwnNote(row.record) or "")
+    self.summary:Hide()
   end)
   box:SetScript("OnEditFocusLost", function(self)
-    self:SetCursorPosition(0) -- show the start of a long note again
-    UpdateHint()
+    self:SetText("")
+    self:ShowNotes()
+    self.summary:Show()
   end)
   box:SetScript("OnEnterPressed", box.ClearFocus)
   box:SetScript("OnEscapePressed", box.ClearFocus)
-  box:SetScript("OnEnter", function(self) -- long notes don't fit in the column
-    if self:GetText() == "" or self:HasFocus() then return end
+  box:SetScript("OnEnter", function(self)
+    local notes = row.record and ns.Notes(row.record) or {}
+    if #notes == 0 or self:HasFocus() then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetText(self:GetText(), 1, 1, 1, 1, true)
+    GameTooltip:SetText("Notes")
+    for _, note in ipairs(notes) do
+      GameTooltip:AddLine(ColorName(note.name, note.class) .. ": " .. note.text, 1, 1, 1, true)
+    end
     GameTooltip:Show()
   end)
   box:SetScript("OnLeave", GameTooltip_Hide)
   return box
 end
 
--- Points a row at another record. New loot refreshes the list, so a note being typed for the same
--- record is left alone.
+-- Points a row at another record. New loot and syncing refresh the list, so a note being typed for
+-- the same record is left alone.
 local function SetRowRecord(row, record)
   if row.record ~= record then
     row.note:ClearFocus()
     row.record = record
   end
-  if not row.note:HasFocus() then
-    row.note:SetText(record and record.note or "")
-    row.note:SetCursorPosition(0)
-  end
+  row.note:ShowNotes()
 end
 
 local function CreateRow()
@@ -135,9 +175,8 @@ local function CreateRow()
   row.icon = row:CreateTexture(nil, "ARTWORK")
   row.icon:SetSize(26, 26)
   row.icon:SetPoint("LEFT", 6, 0)
-  row.item = CreateText(row, "GameFontHighlight", 40, 270)
-  row.slot = CreateText(row, "GameFontDisableSmall", 318, 90)
-  row.player = CreateText(row, "GameFontHighlight", 414, 120)
+  row.item = CreateText(row, "GameFontHighlight", 40, 300)
+  row.player = CreateText(row, "GameFontHighlight", 346, 126)
   row.time = CreateText(row, "GameFontDisableSmall", 752, 52)
   row.time:SetJustifyH("RIGHT")
   row.note = CreateNoteBox(row)
@@ -191,7 +230,6 @@ local function RefreshList(loot)
     local name = ns.ItemName(r.link) or ("Item " .. r.id)
     row.item:SetText(r.quantity > 1 and (name .. " x" .. r.quantity) or name)
     SetColor(row.item, r.quality and ITEM_QUALITY_COLORS[r.quality])
-    row.slot:SetText(ns.ItemSlot(r.id))
     row.player:SetText(ns.ShortName(r.player))
     SetColor(row.player, ClassColor(r.class))
     row.time:SetText(date("%H:%M", r.time))
@@ -210,6 +248,8 @@ end
 ---------------------------------------------------------------------------
 
 local SetView
+
+local function WasThere(raid) return raid.mine or raid.test or raid.members[UnitName("player")] ~= nil end
 
 local function ShowMonth(year, month)
   if month < 1 then year, month = year - 1, 12 elseif month > 12 then year, month = year + 1, 1 end
@@ -245,6 +285,8 @@ local function CreateEntry(cell, index)
     GameTooltip:AddLine(date("%Y-%m-%d, %H:%M", raid.start) .. " to " .. date("%H:%M", raid.last), 1, 1, 1)
     GameTooltip:AddLine(string.format("%d of %d items shown", #loot, total), 1, 1, 1)
     if raid.lastBoss then GameTooltip:AddLine("Last boss: " .. raid.lastBoss, 1, 1, 1) end
+    if not WasThere(raid) then GameTooltip:AddLine("You weren't in this raid") end
+    if raid.from then GameTooltip:AddLine("Received from " .. raid.from, 0.6, 0.6, 0.6) end
     GameTooltip:Show()
   end)
   entry:SetScript("OnLeave", GameTooltip_Hide)
@@ -277,8 +319,10 @@ local function RefreshCell(cell, day, raids, isToday)
     entry.raid = i <= perPage and raids[offset + i] or nil
     if entry.raid then
       entry.text:SetText(entry.raid.name)
+      entry.text:SetAlpha(WasThere(entry.raid) and 1 or 0.55)
     elseif paged and i == ENTRIES_PER_DAY then
       local left = #raids - offset - perPage
+      entry.text:SetAlpha(1)
       entry.nextOffset = left > 0 and offset + perPage or 0
       entry.text:SetText(left > 0 and string.format("%d more...", left) or "Back to first")
     end
@@ -317,6 +361,84 @@ local function RefreshCalendar()
 end
 
 ---------------------------------------------------------------------------
+-- Options
+---------------------------------------------------------------------------
+
+local function CreateCheck(text, width, onClick)
+  local check = CreateFrame("CheckButton", nil, optionsContent, "UICheckButtonTemplate")
+  check:SetSize(24, 24)
+  check:SetHitRectInsets(0, -width, 0, 0) -- make the label clickable
+  check.label = check:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  check.label:SetPoint("LEFT", check, "RIGHT", 4, 0)
+  check.label:SetText(text)
+  check:SetScript("OnClick", function(self) onClick(self:GetChecked() and true or false) end)
+  return check
+end
+
+local function CreateOptionText(font, text, y)
+  local fontString = optionsContent:CreateFontString(nil, "OVERLAY", font)
+  fontString:SetPoint("TOPLEFT", 10, y)
+  fontString:SetText(text)
+  return fontString
+end
+
+local function CreateOptions()
+  optionsContent = CreateFrame("Frame", nil, optionsScroll)
+  optionsContent:SetSize(LIST_WIDTH, 1)
+  optionsScroll:SetScrollChild(optionsContent)
+
+  CreateOptionText("GameFontNormalLarge", "Guild sync", -6)
+  syncCheck = CreateCheck("Share guild raids with guild members who have this addon", 420, function(checked)
+    ns.db.sync = checked
+    if checked then ns.ScheduleSync(5) end
+    ns.Refresh()
+  end)
+  syncCheck:SetPoint("TOPLEFT", 8, -30)
+  syncAllCheck = CreateCheck("Also sync raids older than 30 days (may be slow or fail with a lot of data)", 520, function(checked)
+    if checked then
+      StaticPopup_Show("RAIDLOOTREPORT_SYNC_ALL")
+    else
+      ns.db.syncAll = false
+    end
+    ns.Refresh() -- stays unticked until the warning is accepted
+  end)
+  syncAllCheck:SetPoint("TOPLEFT", 8, -56)
+  local syncNow = CreateButton("Sync now", 90, ns.SyncNow)
+  syncNow:SetParent(optionsContent)
+  syncNow:SetPoint("TOPLEFT", 10, -88)
+  syncText = optionsContent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  syncText:SetPoint("LEFT", syncNow, "RIGHT", 10, 0)
+
+  CreateOptionText("GameFontNormalLarge", "Raids to track", -128)
+  CreateOptionText("GameFontHighlightSmall",
+    "Unticked raids aren't recorded or received. Raids you already have are kept. Other raids are added here on your first visit.", -150)
+end
+
+local function RefreshOptions()
+  local db = ns.db
+  syncCheck:SetChecked(db.sync)
+  syncAllCheck:SetChecked(db.syncAll)
+  syncText:SetText(db.lastSync and string.format("Last synced with %s, %s", db.lastSync.name, date("%Y-%m-%d %H:%M", db.lastSync.time))
+    or "Not synced with anyone yet")
+
+  local raids = ns.TrackableRaids()
+  for i, raid in ipairs(raids) do
+    local check = raidChecks[i]
+    if not check then
+      check = CreateCheck("", 220, function(checked)
+        ns.db.untracked[raidChecks[i].key] = not checked or nil
+      end)
+      check:SetPoint("TOPLEFT", 8 + (i - 1) % 3 * 260, -172 - math.floor((i - 1) / 3) * 26)
+      raidChecks[i] = check
+    end
+    check.key = raid.key
+    check.label:SetText(raid.name)
+    check:SetChecked(not db.untracked[raid.key])
+  end
+  optionsContent:SetHeight(180 + math.ceil(#raids / 3) * 26)
+end
+
+---------------------------------------------------------------------------
 -- Window
 ---------------------------------------------------------------------------
 
@@ -346,24 +468,31 @@ function ns.Refresh()
   if not (frame and frame:IsShown()) then return end
   if selectedRaid and not tContains(ns.db.raids, selectedRaid) then selectedRaid = nil end -- deleted
   local raid = ShownRaid()
-  local inCalendar, inRaw = view == "calendar", view == "raw"
+  local inCalendar, inOptions, inRaw = view == "calendar", view == "options", view == "raw"
+  local inReport = not inCalendar and not inOptions
 
   calendar:SetShown(inCalendar)
+  optionsScroll:SetShown(inOptions)
   listScroll:SetShown(view == "list")
   rawScroll:SetShown(inRaw)
   emptyText:Hide()
   formatButton:SetShown(inRaw)
   selectButton:SetShown(inRaw)
-  viewButton:SetShown(not inCalendar)
+  viewButton:SetShown(inReport)
   viewButton:SetText(inRaw and "Loot list" or "Raw data")
-  deleteButton:SetShown(not inCalendar and raid ~= nil)
-  qualityLabel:SetShown(not inCalendar)
+  optionsButton:SetText(inOptions and "Loot list" or "Options")
+  deleteButton:SetShown(inReport and raid ~= nil)
+  qualityLabel:SetShown(inReport)
   for quality, button in pairs(qualityButtons) do
-    button:SetShown(not inCalendar)
+    button:SetShown(inReport)
     button:SetChecked(quality == ns.db.minQuality)
   end
 
-  if inCalendar then
+  if inOptions then
+    titleText:SetText("Raid Loot Report: Options")
+    RefreshOptions()
+    statusText:SetText("Changes are saved right away.")
+  elseif inCalendar then
     titleText:SetText("Raid Loot Report")
     RefreshCalendar()
     statusText:SetText(string.format("%d raids recorded. Click a raid to see its loot.", #ns.db.raids))
@@ -373,20 +502,20 @@ function ns.Refresh()
   end
 end
 
-function ns.Show()
-  if frame:IsShown() then ns.Refresh() else frame:Show() end
+-- Opens the window on the given raid's loot.
+function ns.Show(raid)
+  frame:Show()
+  selectedRaid = raid
+  SetView("list")
+end
+
+function ns.ShowOptions()
+  frame:Show()
+  SetView("options")
 end
 
 function ns.Toggle() frame:SetShown(not frame:IsShown()) end
 RaidLootReport_Toggle = ns.Toggle -- for the addon compartment (## AddonCompartmentFunc)
-
-local function CreateButton(text, width, onClick)
-  local b = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-  b:SetSize(width, 22)
-  b:SetText(text)
-  b:SetScript("OnClick", onClick)
-  return b
-end
 
 local function SelectAll()
   editBox:SetFocus()
@@ -520,7 +649,9 @@ function ns.CreateUI()
   viewButton = CreateButton("", 90, function() SetView(view == "raw" and "list" or "raw") end)
   local calendarButton = CreateCalendarButton()
   calendarButton:SetPoint("TOPRIGHT", -16, -30)
-  viewButton:SetPoint("RIGHT", calendarButton, "LEFT", -8, 0)
+  optionsButton = CreateButton("", 80, function() SetView(view == "options" and "list" or "options") end)
+  optionsButton:SetPoint("RIGHT", calendarButton, "LEFT", -8, 0)
+  viewButton:SetPoint("RIGHT", optionsButton, "LEFT", -6, 0)
   formatButton:SetPoint("RIGHT", viewButton, "LEFT", -6, 0)
 
   listScroll = CreateScroll()
@@ -531,6 +662,8 @@ function ns.CreateUI()
   emptyText:SetPoint("CENTER", listScroll)
 
   rawScroll = CreateScroll()
+  optionsScroll = CreateScroll()
+  CreateOptions()
   editBox = CreateFrame("EditBox", nil, rawScroll)
   editBox:SetMultiLine(true)
   editBox:SetMaxLetters(0)
