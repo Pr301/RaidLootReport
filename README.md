@@ -32,8 +32,6 @@ The last two columns are formulas: **Icon** shows the item's icon, loaded from B
 | `/rlr uncommon`, `rare`, `epic` | Set the minimum quality (default: rare) |
 | `/rlr reset` | Delete all recorded raids, after a confirmation |
 | `/rlr auto` | Turn opening the report when you leave a raid on or off |
-| `/rlr test` | Add 4 dummy raids on 22, 23 (two) and 24 December |
-| `/rlr cleartest` | Remove the dummy raids, and nothing else |
 | `/rlr help` | List the commands in chat |
 
 The minimum quality only filters the report. Everything Uncommon or better is recorded, so you can change it afterwards.

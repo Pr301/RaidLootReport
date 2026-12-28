@@ -153,7 +153,6 @@ end
 
 -- Keeps what's needed to recognize a deleted raid, so that syncing doesn't bring it back.
 local function RememberDeleted(raid)
-  if raid.test then return end
   table.insert(db.deleted, { ids = raid.ids, name = raid.name, mapID = raid.mapID, start = raid.start,
     last = raid.last, bosses = raid.bosses, members = ns.Roster(raid) })
 end
@@ -238,6 +237,9 @@ end
 
 -- Fills in what earlier versions didn't store.
 local function UpgradeRaids()
+  for i = #db.raids, 1, -1 do -- dummy raids from the test command in version 1.1.0
+    if db.raids[i].test then table.remove(db.raids, i) end
+  end
   local mapIDs = {}
   for _, raid in ipairs(ns.TrackableRaids()) do
     if type(raid.key) == "number" then mapIDs[raid.name] = raid.key end
@@ -247,7 +249,7 @@ local function UpgradeRaids()
     raid.ids = raid.ids or { [raid.id] = true }
     raid.members = raid.members or {}
     raid.mapID = raid.mapID or mapIDs[raid.name]
-    if raid.mine == nil and not raid.from and not raid.test then raid.mine = true end
+    if raid.mine == nil and not raid.from then raid.mine = true end
     for _, r in ipairs(raid.loot) do
       if r.note then
         local text = r.note:gsub("[|%c]", "")
@@ -514,8 +516,6 @@ local COMMANDS = {
   { "/rlr uncommon, rare or epic", "set the minimum quality shown in the report" },
   { "/rlr auto", "turn opening the report when you leave a raid on or off" },
   { "/rlr reset", "delete all recorded raids, after a confirmation" },
-  { "/rlr test", "add 4 dummy raids to try the addon with" },
-  { "/rlr cleartest", "remove the dummy raids" },
   { "/rlr help", "show this list" },
 }
 
@@ -533,11 +533,6 @@ SlashCmdList.RAIDLOOTREPORT = function(arg)
     ns.ShowOptions()
   elseif arg == "sync" then
     ns.SyncNow()
-  elseif arg == "test" then
-    local count, year = ns.AddTestData()
-    ns.Print(string.format("added %d test raids to December %d. /rlr cleartest removes them.", count, year))
-  elseif arg == "cleartest" then
-    ns.Print(string.format("removed %d test raids.", ns.ClearTestData()))
   elseif QUALITY_ARGS[arg] then
     db.minQuality = QUALITY_ARGS[arg]
     ns.Refresh()

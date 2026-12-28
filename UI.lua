@@ -249,7 +249,7 @@ end
 
 local SetView
 
-local function WasThere(raid) return raid.mine or raid.test or raid.members[UnitName("player")] ~= nil end
+local function WasThere(raid) return raid.mine or raid.members[UnitName("player")] ~= nil end
 
 local function ShowMonth(year, month)
   if month < 1 then year, month = year - 1, 12 elseif month > 12 then year, month = year + 1, 1 end

@@ -169,7 +169,6 @@ end
 -- Whether two entries are copies of one raid: same place and time, no boss killed at two different
 -- times, and at least half of the smaller group in both.
 local function IsSameRaid(a, b)
-  if a.test or b.test then return false end
   if a.mapID and b.mapID then
     if a.mapID ~= b.mapID then return false end
   elseif a.name ~= b.name then
@@ -282,7 +281,7 @@ local function Receive(raid, sender)
     local own = db.raids[i]
     -- A raid can match two entries here if one was received before we recorded our own. Each is
     -- compared with the result so far, so two different raids are never joined.
-    if SharesID(own, raid) or (not own.test and IsSameRaid(own, target or raid)) then
+    if SharesID(own, raid) or IsSameRaid(own, target or raid) then
       if not target then
         MergeRaid(own, raid)
         target = own
@@ -327,7 +326,7 @@ local function InScope(start, all) return all or start >= time() - SYNC_DAYS * 8
 local function SharedRaids(all)
   local list, guild = {}, GetGuildInfo("player")
   for _, raid in ipairs(ns.db.raids) do
-    if guild and raid.guild == guild and not raid.test and InScope(raid.start, all) then
+    if guild and raid.guild == guild and InScope(raid.start, all) then
       table.insert(list, { raid = raid, id = raid.id, hash = Hash(Serialize(raid)) })
     end
   end
