@@ -11,7 +11,7 @@ local frame, titleText, statusText, viewButton, deleteButton, qualityLabel
 local listScroll, listContent, emptyText             -- loot list
 local rawScroll, editBox, formatButton, selectButton -- raw data
 local calendar, monthText                            -- calendar
-local optionsScroll, optionsContent, optionsButton, syncCheck, syncAllCheck, syncText, autoCheck -- options
+local optionsScroll, optionsContent, optionsButton, syncCheck, syncAllCheck, syncText, autoCheck, minimapCheck -- options
 local raidChecks = {}
 local qualityButtons, rows, headers, cells = {}, {}, {}, {}
 local view = "list" -- "list", "raw", "calendar" or "options"
@@ -412,10 +412,15 @@ local function CreateOptions()
   CreateOptionText("GameFontNormalLarge", "Report", -128)
   autoCheck = CreateCheck("Open the report when you leave a raid", 300, function(checked) ns.db.openAfterRaid = checked end)
   autoCheck:SetPoint("TOPLEFT", 8, -152)
+  minimapCheck = CreateCheck("Show the minimap icon", 200, function(checked)
+    ns.db.hideMinimapButton = not checked
+    ns.UpdateMinimapButton()
+  end)
+  minimapCheck:SetPoint("TOPLEFT", 8, -178)
 
-  CreateOptionText("GameFontNormalLarge", "Raids to track", -194)
+  CreateOptionText("GameFontNormalLarge", "Raids to track", -220)
   CreateOptionText("GameFontHighlightSmall",
-    "Unticked raids aren't recorded or received. Raids you already have are kept. Other raids are added here on your first visit.", -216)
+    "Unticked raids aren't recorded or received. Raids you already have are kept. Other raids are added here on your first visit.", -242)
 end
 
 local function RefreshOptions()
@@ -423,6 +428,7 @@ local function RefreshOptions()
   syncCheck:SetChecked(db.sync)
   syncAllCheck:SetChecked(db.syncAll)
   autoCheck:SetChecked(db.openAfterRaid)
+  minimapCheck:SetChecked(not db.hideMinimapButton)
   syncText:SetText(db.lastSync and string.format("Last synced with %s, %s", db.lastSync.name, date("%Y-%m-%d %H:%M", db.lastSync.time))
     or "Not synced with anyone yet")
 
@@ -433,14 +439,14 @@ local function RefreshOptions()
       check = CreateCheck("", 220, function(checked)
         ns.db.untracked[raidChecks[i].key] = not checked or nil
       end)
-      check:SetPoint("TOPLEFT", 8 + (i - 1) % 3 * 260, -238 - math.floor((i - 1) / 3) * 26)
+      check:SetPoint("TOPLEFT", 8 + (i - 1) % 3 * 260, -264 - math.floor((i - 1) / 3) * 26)
       raidChecks[i] = check
     end
     check.key = raid.key
     check.label:SetText(raid.name)
     check:SetChecked(not db.untracked[raid.key])
   end
-  optionsContent:SetHeight(246 + math.ceil(#raids / 3) * 26)
+  optionsContent:SetHeight(272 + math.ceil(#raids / 3) * 26)
 end
 
 ---------------------------------------------------------------------------

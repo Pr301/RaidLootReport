@@ -448,6 +448,7 @@ function handlers.ADDON_LOADED(name)
   db.openAfterRaid = db.openAfterRaid or false
   db.autoShow = nil -- the same setting up to version 1.1.0, which was on by default
   ns.CreateUI()
+  ns.CreateMinimapButton()
   events:UnregisterEvent("ADDON_LOADED")
 end
 

@@ -4,9 +4,11 @@
 ## Author: pulsar
 ## Version: 1.1.0
 ## SavedVariablesPerCharacter: RaidLootReportDB
+## IconTexture: Interface\Icons\INV_Box_02
 ## AddonCompartmentFunc: RaidLootReport_Toggle
 
 Core.lua
 Sync.lua
 TestData.lua
 UI.lua
+Minimap.lua
