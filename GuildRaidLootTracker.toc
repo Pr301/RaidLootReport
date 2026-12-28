@@ -2,7 +2,7 @@
 ## Title: Guild Raid Loot Tracker
 ## Notes: Records raid loot and gives a report you can paste into a spreadsheet. Shares guild raids with guild members.
 ## Author: pulsar
-## Version: 1.1.0
+## Version: @project-version@
 ## SavedVariablesPerCharacter: GuildRaidLootTrackerDB
 ## IconTexture: Interface\Icons\INV_Box_02
 ## AddonCompartmentFunc: GuildRaidLootTracker_Toggle
