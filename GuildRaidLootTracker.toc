@@ -6,6 +6,7 @@
 ## SavedVariablesPerCharacter: GuildRaidLootTrackerDB
 ## IconTexture: Interface\Icons\INV_Box_02
 ## AddonCompartmentFunc: GuildRaidLootTracker_Toggle
+## X-Curse-Project-ID: 1913536
 
 Core.lua
 Sync.lua
