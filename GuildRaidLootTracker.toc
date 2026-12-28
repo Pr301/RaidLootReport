@@ -9,6 +9,7 @@
 
 Core.lua
 Sync.lua
+TestData.lua
 UI.lua
 Options.lua
 Minimap.lua
