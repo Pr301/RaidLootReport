@@ -10,4 +10,5 @@
 Core.lua
 Sync.lua
 UI.lua
+Options.lua
 Minimap.lua

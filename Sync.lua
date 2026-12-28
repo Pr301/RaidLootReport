@@ -412,6 +412,7 @@ end
 local function MarkSynced(sender)
   ns.db.lastSync = { time = time(), name = ns.ShortName(sender) }
   ns.Refresh()
+  ns.RefreshOptions()
 end
 
 local function HandleIndex(kind, all, digest, lines, senderSession, sender)

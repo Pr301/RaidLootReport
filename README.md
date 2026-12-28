@@ -18,7 +18,7 @@ The window opens on your latest raid. The calendar icon in the top right shows e
 
 Coming back to the same raid within 6 hours continues it. After that, or when a boss you already killed there dies again, a new raid starts.
 
-**Options** has the guild sync settings, opening the report when you leave a raid (off by default), showing the minimap icon, and the list of raids to track. Unticked raids aren't recorded or received; raids you already have are kept.
+**Options** opens the addon's page in the game's options, under AddOns. It has the guild sync settings, opening the report when you leave a raid (off by default), showing the minimap icon, and the list of raids to track. Unticked raids aren't recorded or received; raids you already have are kept.
 
 For a spreadsheet, press **Raw data**. The text is already selected, so press Cmd+C (Mac) or Ctrl+C (Windows) and paste into cell A1. **Format** switches between tabs, which paste straight into columns in Google Sheets, Excel and Numbers, and CSV.
 

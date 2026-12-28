@@ -450,6 +450,7 @@ function handlers.ADDON_LOADED(name)
   db.openAfterRaid = db.openAfterRaid or false
   db.autoShow = nil -- the same setting up to version 1.1.0, which was on by default
   ns.CreateUI()
+  ns.CreateOptions()
   ns.CreateMinimapButton()
   events:UnregisterEvent("ADDON_LOADED")
 end
@@ -530,7 +531,7 @@ SlashCmdList.GUILDRAIDLOOTTRACKER = function(arg)
   elseif arg == "reset" then
     ns.ConfirmDeleteAll()
   elseif arg == "options" then
-    ns.ShowOptions()
+    ns.OpenOptions()
   elseif arg == "sync" then
     ns.SyncNow()
   elseif QUALITY_ARGS[arg] then
@@ -539,7 +540,7 @@ SlashCmdList.GUILDRAIDLOOTTRACKER = function(arg)
     ns.Print(string.format("reporting %s and better.", ns.QualityName(db.minQuality)))
   elseif arg == "auto" then
     db.openAfterRaid = not db.openAfterRaid
-    ns.Refresh()
+    ns.RefreshOptions()
     ns.Print("opening the report when you leave a raid is " .. (db.openAfterRaid and "on." or "off."))
   else
     ns.Print("commands:")

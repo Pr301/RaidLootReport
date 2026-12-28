@@ -11,10 +11,8 @@ local frame, titleText, statusText, viewButton, deleteButton, qualityLabel
 local listScroll, listContent, emptyText             -- loot list
 local rawScroll, editBox, formatButton, selectButton -- raw data
 local calendar, monthText                            -- calendar
-local optionsScroll, optionsContent, optionsButton, syncCheck, syncAllCheck, syncText, autoCheck, minimapCheck -- options
-local raidChecks = {}
 local qualityButtons, rows, headers, cells = {}, {}, {}, {}
-local view = "list" -- "list", "raw", "calendar" or "options"
+local view = "list" -- "list", "raw" or "calendar"
 local selectedRaid  -- raid picked in the calendar; nil shows the latest one
 local shownYear, shownMonth
 local dayOffsets = {} -- day of the month -> first raid shown, for days with more raids than fit
@@ -39,22 +37,6 @@ StaticPopupDialogs.GUILDRAIDLOOTTRACKER_DELETE_ALL =
   DeleteDialog("Delete all recorded raids, with their loot and notes?", function() ns.DeleteAllRaids() end)
 
 function ns.ConfirmDeleteAll() StaticPopup_Show("GUILDRAIDLOOTTRACKER_DELETE_ALL") end
-
-StaticPopupDialogs.GUILDRAIDLOOTTRACKER_SYNC_ALL = {
-  text = "Sync raids of any age? With a lot of data this can take a long time, and it may fail or stay incomplete if you or the sender log out or enter an instance.",
-  button1 = YES,
-  button2 = NO,
-  OnAccept = function()
-    ns.db.syncAll = true
-    ns.Refresh()
-    ns.SyncNow()
-  end,
-  OnCancel = function() ns.Refresh() end,
-  timeout = 0,
-  whileDead = true,
-  hideOnEscape = true,
-  preferredIndex = 3,
-}
 
 local function CreateButton(text, width, onClick)
   local b = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
@@ -361,95 +343,6 @@ local function RefreshCalendar()
 end
 
 ---------------------------------------------------------------------------
--- Options
----------------------------------------------------------------------------
-
-local function CreateCheck(text, width, onClick)
-  local check = CreateFrame("CheckButton", nil, optionsContent, "UICheckButtonTemplate")
-  check:SetSize(24, 24)
-  check:SetHitRectInsets(0, -width, 0, 0) -- make the label clickable
-  check.label = check:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  check.label:SetPoint("LEFT", check, "RIGHT", 4, 0)
-  check.label:SetText(text)
-  check:SetScript("OnClick", function(self) onClick(self:GetChecked() and true or false) end)
-  return check
-end
-
-local function CreateOptionText(font, text, y)
-  local fontString = optionsContent:CreateFontString(nil, "OVERLAY", font)
-  fontString:SetPoint("TOPLEFT", 10, y)
-  fontString:SetText(text)
-  return fontString
-end
-
-local function CreateOptions()
-  optionsContent = CreateFrame("Frame", nil, optionsScroll)
-  optionsContent:SetSize(LIST_WIDTH, 1)
-  optionsScroll:SetScrollChild(optionsContent)
-
-  CreateOptionText("GameFontNormalLarge", "Guild sync", -6)
-  syncCheck = CreateCheck("Share guild raids with guild members who have this addon", 420, function(checked)
-    ns.db.sync = checked
-    if checked then ns.ScheduleSync(5) end
-    ns.Refresh()
-  end)
-  syncCheck:SetPoint("TOPLEFT", 8, -30)
-  syncAllCheck = CreateCheck("Also sync raids older than 30 days (may be slow or fail with a lot of data)", 520, function(checked)
-    if checked then
-      StaticPopup_Show("GUILDRAIDLOOTTRACKER_SYNC_ALL")
-    else
-      ns.db.syncAll = false
-    end
-    ns.Refresh() -- stays unticked until the warning is accepted
-  end)
-  syncAllCheck:SetPoint("TOPLEFT", 8, -56)
-  local syncNow = CreateButton("Sync now", 90, ns.SyncNow)
-  syncNow:SetParent(optionsContent)
-  syncNow:SetPoint("TOPLEFT", 10, -88)
-  syncText = optionsContent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  syncText:SetPoint("LEFT", syncNow, "RIGHT", 10, 0)
-
-  CreateOptionText("GameFontNormalLarge", "Report", -128)
-  autoCheck = CreateCheck("Open the report when you leave a raid", 300, function(checked) ns.db.openAfterRaid = checked end)
-  autoCheck:SetPoint("TOPLEFT", 8, -152)
-  minimapCheck = CreateCheck("Show the minimap icon", 200, function(checked)
-    ns.db.hideMinimapButton = not checked
-    ns.UpdateMinimapButton()
-  end)
-  minimapCheck:SetPoint("TOPLEFT", 8, -178)
-
-  CreateOptionText("GameFontNormalLarge", "Raids to track", -220)
-  CreateOptionText("GameFontHighlightSmall",
-    "Unticked raids aren't recorded or received. Raids you already have are kept. Other raids are added here on your first visit.", -242)
-end
-
-local function RefreshOptions()
-  local db = ns.db
-  syncCheck:SetChecked(db.sync)
-  syncAllCheck:SetChecked(db.syncAll)
-  autoCheck:SetChecked(db.openAfterRaid)
-  minimapCheck:SetChecked(not db.hideMinimapButton)
-  syncText:SetText(db.lastSync and string.format("Last synced with %s, %s", db.lastSync.name, date("%Y-%m-%d %H:%M", db.lastSync.time))
-    or "Not synced with anyone yet")
-
-  local raids = ns.TrackableRaids()
-  for i, raid in ipairs(raids) do
-    local check = raidChecks[i]
-    if not check then
-      check = CreateCheck("", 220, function(checked)
-        ns.db.untracked[raidChecks[i].key] = not checked or nil
-      end)
-      check:SetPoint("TOPLEFT", 8 + (i - 1) % 3 * 260, -264 - math.floor((i - 1) / 3) * 26)
-      raidChecks[i] = check
-    end
-    check.key = raid.key
-    check.label:SetText(raid.name)
-    check:SetChecked(not db.untracked[raid.key])
-  end
-  optionsContent:SetHeight(272 + math.ceil(#raids / 3) * 26)
-end
-
----------------------------------------------------------------------------
 -- Window
 ---------------------------------------------------------------------------
 
@@ -479,31 +372,24 @@ function ns.Refresh()
   if not (frame and frame:IsShown()) then return end
   if selectedRaid and not tContains(ns.db.raids, selectedRaid) then selectedRaid = nil end -- deleted
   local raid = ShownRaid()
-  local inCalendar, inOptions, inRaw = view == "calendar", view == "options", view == "raw"
-  local inReport = not inCalendar and not inOptions
+  local inCalendar, inRaw = view == "calendar", view == "raw"
 
   calendar:SetShown(inCalendar)
-  optionsScroll:SetShown(inOptions)
   listScroll:SetShown(view == "list")
   rawScroll:SetShown(inRaw)
   emptyText:Hide()
   formatButton:SetShown(inRaw)
   selectButton:SetShown(inRaw)
-  viewButton:SetShown(inReport)
+  viewButton:SetShown(not inCalendar)
   viewButton:SetText(inRaw and "Loot list" or "Raw data")
-  optionsButton:SetText(inOptions and "Loot list" or "Options")
-  deleteButton:SetShown(inReport and raid ~= nil)
-  qualityLabel:SetShown(inReport)
+  deleteButton:SetShown(not inCalendar and raid ~= nil)
+  qualityLabel:SetShown(not inCalendar)
   for quality, button in pairs(qualityButtons) do
-    button:SetShown(inReport)
+    button:SetShown(not inCalendar)
     button:SetChecked(quality == ns.db.minQuality)
   end
 
-  if inOptions then
-    titleText:SetText("Guild Raid Loot Tracker: Options")
-    RefreshOptions()
-    statusText:SetText("Changes are saved right away.")
-  elseif inCalendar then
+  if inCalendar then
     titleText:SetText("Guild Raid Loot Tracker")
     RefreshCalendar()
     statusText:SetText(string.format("%d raids recorded. Click a raid to see its loot.", #ns.db.raids))
@@ -520,10 +406,7 @@ function ns.Show(raid)
   SetView("list")
 end
 
-function ns.ShowOptions()
-  frame:Show()
-  SetView("options")
-end
+function ns.Hide() frame:Hide() end
 
 function ns.Toggle() frame:SetShown(not frame:IsShown()) end
 GuildRaidLootTracker_Toggle = ns.Toggle -- for the addon compartment (## AddonCompartmentFunc)
@@ -660,7 +543,7 @@ function ns.CreateUI()
   viewButton = CreateButton("", 90, function() SetView(view == "raw" and "list" or "raw") end)
   local calendarButton = CreateCalendarButton()
   calendarButton:SetPoint("TOPRIGHT", -16, -30)
-  optionsButton = CreateButton("", 80, function() SetView(view == "options" and "list" or "options") end)
+  local optionsButton = CreateButton("Options", 80, ns.OpenOptions)
   optionsButton:SetPoint("RIGHT", calendarButton, "LEFT", -8, 0)
   viewButton:SetPoint("RIGHT", optionsButton, "LEFT", -6, 0)
   formatButton:SetPoint("RIGHT", viewButton, "LEFT", -6, 0)
@@ -673,8 +556,6 @@ function ns.CreateUI()
   emptyText:SetPoint("CENTER", listScroll)
 
   rawScroll = CreateScroll()
-  optionsScroll = CreateScroll()
-  CreateOptions()
   editBox = CreateFrame("EditBox", nil, rawScroll)
   editBox:SetMultiLine(true)
   editBox:SetMaxLetters(0)

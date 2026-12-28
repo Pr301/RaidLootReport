@@ -56,7 +56,7 @@ function ns.CreateMinimapButton()
   border:SetPoint("TOPLEFT")
 
   button:SetScript("OnClick", function(_, mouseButton)
-    if mouseButton == "RightButton" then ns.ShowOptions() else ns.Toggle() end
+    if mouseButton == "RightButton" then ns.OpenOptions() else ns.Toggle() end
   end)
   button:SetScript("OnDragStart", function(self)
     GameTooltip:Hide()
