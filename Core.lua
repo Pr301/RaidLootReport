@@ -1,4 +1,4 @@
--- RaidLootReport (WoW Forever): records who received which item in a raid, lists it in game and
+-- GuildRaidLootTracker (WoW Forever): records who received which item in a raid, lists it in game and
 -- builds a report that pastes into a spreadsheet.
 --
 -- Everything of Uncommon quality or better is stored; the chosen minimum quality only filters the
@@ -6,7 +6,7 @@
 
 local ADDON, ns = ...
 
-local PREFIX = "|cffffd100RaidLootReport:|r "
+local PREFIX = "|cffffd100GuildRaidLootTracker:|r "
 local LOWEST_QUALITY = 2  -- Uncommon
 local RAID_GAP = 6 * 3600 -- seconds without activity after which the same raid counts as a new one
 local MATCH_WINDOW = 60   -- seconds in which the two loot events can describe the same drop
@@ -435,8 +435,8 @@ local inRaid = true -- so that logging in outside a raid counts as leaving one
 
 function handlers.ADDON_LOADED(name)
   if name ~= ADDON then return end
-  RaidLootReportDB = RaidLootReportDB or {}
-  db = RaidLootReportDB
+  GuildRaidLootTrackerDB = GuildRaidLootTrackerDB or {}
+  db = GuildRaidLootTrackerDB
   ns.db = db
   db.raids = db.raids or {}
   db.untracked = db.untracked or {} -- map ID or name -> true
@@ -458,7 +458,7 @@ function handlers.PLAYER_ENTERING_WORLD()
   local raid, mapID = CurrentRaid()
   if raid and raid ~= lastRaid then
     ns.RememberRaid(mapID, raid)
-    ns.Print(string.format(TrackedRaid() and "recording loot in %s." or "not tracking %s. You can change that in /rlr options.", raid))
+    ns.Print(string.format(TrackedRaid() and "recording loot in %s." or "not tracking %s. You can change that in /grlt options.", raid))
   end
   if raid then lastRaid = raid end
   if inRaid and not raid then ns.ScheduleSync(15) end
@@ -510,20 +510,20 @@ events:SetScript("OnEvent", function(_, event, ...) handlers[event](...) end)
 ---------------------------------------------------------------------------
 
 local COMMANDS = {
-  { "/rlr", "open or close the report" },
-  { "/rlr options", "open the options: guild sync, auto-open and raids to track" },
-  { "/rlr sync", "check guild members for missing raids now" },
-  { "/rlr uncommon, rare or epic", "set the minimum quality shown in the report" },
-  { "/rlr auto", "turn opening the report when you leave a raid on or off" },
-  { "/rlr reset", "delete all recorded raids, after a confirmation" },
-  { "/rlr help", "show this list" },
+  { "/grlt", "open or close the report" },
+  { "/grlt options", "open the options: guild sync, auto-open and raids to track" },
+  { "/grlt sync", "check guild members for missing raids now" },
+  { "/grlt uncommon, rare or epic", "set the minimum quality shown in the report" },
+  { "/grlt auto", "turn opening the report when you leave a raid on or off" },
+  { "/grlt reset", "delete all recorded raids, after a confirmation" },
+  { "/grlt help", "show this list" },
 }
 
 local QUALITY_ARGS = { uncommon = 2, rare = 3, epic = 4 }
 
-SLASH_RAIDLOOTREPORT1 = "/rlr"
-SLASH_RAIDLOOTREPORT2 = "/raidloot"
-SlashCmdList.RAIDLOOTREPORT = function(arg)
+SLASH_GUILDRAIDLOOTTRACKER1 = "/grlt"
+SLASH_GUILDRAIDLOOTTRACKER2 = "/rlt"
+SlashCmdList.GUILDRAIDLOOTTRACKER = function(arg)
   arg = (arg or ""):lower():match("^%s*(.-)%s*$")
   if arg == "" then
     ns.Toggle()

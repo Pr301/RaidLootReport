@@ -1,14 +1,14 @@
-# RaidLootReport
+# Guild Raid Loot Tracker
 
 A World of Warcraft addon for **WoW Forever**. It records who received which item in a raid, lists it in game, and gives you the raw data to paste into a spreadsheet.
 
 ## Install
 
-Copy this folder into `World of Warcraft/_forever_/Interface/AddOns/RaidLootReport`. The folder must be named `RaidLootReport`.
+Copy this folder into `World of Warcraft/_forever_/Interface/AddOns/GuildRaidLootTracker`. The folder must be named `GuildRaidLootTracker`.
 
 ## Usage
 
-Loot is recorded automatically while you're in a raid instance, or in a dungeon with a raid group. Click the minimap icon or type `/rlr` to open the report, or turn on opening it when you leave a raid in the options. Every raid is kept separately, including after a logout, until you delete it.
+Loot is recorded automatically while you're in a raid instance, or in a dungeon with a raid group. Click the minimap icon or type `/grlt` to open the report, or turn on opening it when you leave a raid in the options. Every raid is kept separately, including after a logout, until you delete it.
 
 Items are listed under the last boss killed, with item names in their quality color and player names in their class color. Hover over an item for its tooltip, or Shift-click it to link it in chat.
 
@@ -26,13 +26,13 @@ The last two columns are formulas: **Icon** shows the item's icon, loaded from B
 
 | Command | What it does |
 | --- | --- |
-| `/rlr` | Open or close the report |
-| `/rlr options` | Open the options |
-| `/rlr sync` | Check guild members for missing raids now |
-| `/rlr uncommon`, `rare`, `epic` | Set the minimum quality (default: rare) |
-| `/rlr reset` | Delete all recorded raids, after a confirmation |
-| `/rlr auto` | Turn opening the report when you leave a raid on or off |
-| `/rlr help` | List the commands in chat |
+| `/grlt` | Open or close the report |
+| `/grlt options` | Open the options |
+| `/grlt sync` | Check guild members for missing raids now |
+| `/grlt uncommon`, `rare`, `epic` | Set the minimum quality (default: rare) |
+| `/grlt reset` | Delete all recorded raids, after a confirmation |
+| `/grlt auto` | Turn opening the report when you leave a raid on or off |
+| `/grlt help` | List the commands in chat |
 
 The minimum quality only filters the report. Everything Uncommon or better is recorded, so you can change it afterwards.
 

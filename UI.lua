@@ -35,12 +35,12 @@ local function DeleteDialog(text, onAccept)
   }
 end
 
-StaticPopupDialogs.RAIDLOOTREPORT_DELETE_ALL =
+StaticPopupDialogs.GUILDRAIDLOOTTRACKER_DELETE_ALL =
   DeleteDialog("Delete all recorded raids, with their loot and notes?", function() ns.DeleteAllRaids() end)
 
-function ns.ConfirmDeleteAll() StaticPopup_Show("RAIDLOOTREPORT_DELETE_ALL") end
+function ns.ConfirmDeleteAll() StaticPopup_Show("GUILDRAIDLOOTTRACKER_DELETE_ALL") end
 
-StaticPopupDialogs.RAIDLOOTREPORT_SYNC_ALL = {
+StaticPopupDialogs.GUILDRAIDLOOTTRACKER_SYNC_ALL = {
   text = "Sync raids of any age? With a lot of data this can take a long time, and it may fail or stay incomplete if you or the sender log out or enter an instance.",
   button1 = YES,
   button2 = NO,
@@ -396,7 +396,7 @@ local function CreateOptions()
   syncCheck:SetPoint("TOPLEFT", 8, -30)
   syncAllCheck = CreateCheck("Also sync raids older than 30 days (may be slow or fail with a lot of data)", 520, function(checked)
     if checked then
-      StaticPopup_Show("RAIDLOOTREPORT_SYNC_ALL")
+      StaticPopup_Show("GUILDRAIDLOOTTRACKER_SYNC_ALL")
     else
       ns.db.syncAll = false
     end
@@ -500,15 +500,15 @@ function ns.Refresh()
   end
 
   if inOptions then
-    titleText:SetText("Raid Loot Report: Options")
+    titleText:SetText("Guild Raid Loot Tracker: Options")
     RefreshOptions()
     statusText:SetText("Changes are saved right away.")
   elseif inCalendar then
-    titleText:SetText("Raid Loot Report")
+    titleText:SetText("Guild Raid Loot Tracker")
     RefreshCalendar()
     statusText:SetText(string.format("%d raids recorded. Click a raid to see its loot.", #ns.db.raids))
   else
-    titleText:SetText(raid and "Raid Loot Report: " .. RaidTitle(raid) or "Raid Loot Report")
+    titleText:SetText(raid and "Guild Raid Loot Tracker: " .. RaidTitle(raid) or "Guild Raid Loot Tracker")
     statusText:SetText(RefreshReport(raid))
   end
 end
@@ -526,7 +526,7 @@ function ns.ShowOptions()
 end
 
 function ns.Toggle() frame:SetShown(not frame:IsShown()) end
-RaidLootReport_Toggle = ns.Toggle -- for the addon compartment (## AddonCompartmentFunc)
+GuildRaidLootTracker_Toggle = ns.Toggle -- for the addon compartment (## AddonCompartmentFunc)
 
 local function SelectAll()
   editBox:SetFocus()
@@ -545,7 +545,7 @@ local function OpenCalendar()
   SetView("calendar")
 end
 
-StaticPopupDialogs.RAIDLOOTREPORT_DELETE =
+StaticPopupDialogs.GUILDRAIDLOOTTRACKER_DELETE =
   DeleteDialog("Delete %s, with its loot and notes?", function(_, raid)
     OpenCalendar()
     ns.DeleteRaid(raid)
@@ -615,7 +615,7 @@ local function CreateScroll()
 end
 
 function ns.CreateUI()
-  frame = CreateFrame("Frame", "RaidLootReportFrame", UIParent, "BasicFrameTemplateWithInset")
+  frame = CreateFrame("Frame", "GuildRaidLootTrackerFrame", UIParent, "BasicFrameTemplateWithInset")
   frame:SetSize(FRAME_WIDTH, 510)
   frame:SetPoint("CENTER")
   frame:SetFrameStrata("HIGH")
@@ -626,7 +626,7 @@ function ns.CreateUI()
   frame:SetScript("OnDragStart", frame.StartMoving)
   frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
   frame:Hide()
-  tinsert(UISpecialFrames, "RaidLootReportFrame") -- close with Escape
+  tinsert(UISpecialFrames, "GuildRaidLootTrackerFrame") -- close with Escape
 
   titleText = frame.TitleText or frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   titleText:SetPoint("TOP", 0, -5)
@@ -698,7 +698,7 @@ function ns.CreateUI()
 
   deleteButton = CreateButton("Delete raid", 90, function()
     local raid = ShownRaid()
-    StaticPopup_Show("RAIDLOOTREPORT_DELETE", RaidTitle(raid), nil, raid)
+    StaticPopup_Show("GUILDRAIDLOOTTRACKER_DELETE", RaidTitle(raid), nil, raid)
   end)
   deleteButton:SetPoint("BOTTOMRIGHT", -14, 14)
   selectButton = CreateButton("Select all", 90, SelectAll)

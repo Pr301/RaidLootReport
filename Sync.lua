@@ -12,7 +12,7 @@ local _, ns = ...
 --
 -- The game blocks addon messages inside instances, so messages wait until you're out.
 
-local PREFIX = "RaidLootReport"
+local PREFIX = "GuildRaidLoot" -- at most 16 characters
 local VERSION = "1"
 local SYNC_DAYS = 30
 local BODY_SIZE = 234          -- a message holds 255 bytes, and our header takes 21
@@ -394,7 +394,7 @@ end
 
 function ns.SyncNow()
   if not ns.db.sync then
-    ns.Print("guild sync is off. You can turn it on in /rlr options.")
+    ns.Print("guild sync is off. You can turn it on in /grlt options.")
   elseif not IsInGuild() then
     ns.Print("you're not in a guild.")
   else
