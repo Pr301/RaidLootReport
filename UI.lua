@@ -157,8 +157,8 @@ local function CreateRow()
   row.icon = row:CreateTexture(nil, "ARTWORK")
   row.icon:SetSize(26, 26)
   row.icon:SetPoint("LEFT", 6, 0)
-  row.item = CreateText(row, "GameFontHighlight", 40, 300)
-  row.player = CreateText(row, "GameFontHighlight", 346, 126)
+  row.item = CreateText(row, "GameFontHighlight", 40, 262)
+  row.player = CreateText(row, "GameFontHighlight", 308, 166)
   row.time = CreateText(row, "GameFontDisableSmall", 752, 52)
   row.time:SetJustifyH("RIGHT")
   row.note = CreateNoteBox(row)
@@ -212,7 +212,7 @@ local function RefreshList(loot)
     local name = ns.ItemName(r.link) or ("Item " .. r.id)
     row.item:SetText(r.quantity > 1 and (name .. " x" .. r.quantity) or name)
     SetColor(row.item, r.quality and ITEM_QUALITY_COLORS[r.quality])
-    row.player:SetText(ns.ShortName(r.player))
+    row.player:SetText(r.player)
     SetColor(row.player, ClassColor(r.class))
     row.time:SetText(date("%H:%M", r.time))
   end
@@ -231,7 +231,7 @@ end
 
 local SetView
 
-local function WasThere(raid) return raid.mine or raid.test or raid.members[UnitName("player")] ~= nil end
+local function WasThere(raid) return raid.mine or raid.test or raid.members[ns.PlayerFullName()] ~= nil end
 
 local function ShowMonth(year, month)
   if month < 1 then year, month = year - 1, 12 elseif month > 12 then year, month = year + 1, 1 end

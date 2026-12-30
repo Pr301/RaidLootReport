@@ -43,10 +43,56 @@ end
 -- Raid state
 ---------------------------------------------------------------------------
 
-local function ShortName(name)
-  return (name:gsub("%-.*$", ""))
+-- Characters in WoW Forever have a first name and a surname. UnitName returns them as two values,
+-- where other versions of the game have the realm second. Names are stored as "First Surname".
+
+function ns.FirstName(name) return name:match("^[^%s%-]+") or name end
+
+function ns.HasSurname(name) return name:find(" ", 1, true) ~= nil end
+
+local function UnitFullName(unit)
+  local first, surname = UnitName(unit)
+  first, surname = Safe(first), Safe(surname)
+  if first and surname and surname ~= "" then return first .. " " .. surname end
+  return first
 end
-ns.ShortName = ShortName
+
+function ns.PlayerFullName() return UnitFullName("player") end
+
+local function RealmName() return (GetRealmName():gsub("[%s%-]", "")) end
+
+-- Turns a name from the game into "First Surname". The surname can follow a space or a hyphen, and
+-- the realm can follow either.
+function ns.CleanName(name)
+  local realm = "-" .. RealmName()
+  if name:sub(-#realm) == realm then name = name:sub(1, -#realm - 1) end
+  local first, rest = name:match("^([^%s%-]+)[%s%-](.+)$")
+  if not first then return name end
+  return first .. " " .. rest:match("^[^%-]+")
+end
+
+-- Unit IDs of everyone in the group, you included.
+local function GroupUnits()
+  local units, prefix = { "player" }, IsInRaid() and "raid" or "party"
+  for i = 1, GetNumGroupMembers() do table.insert(units, prefix .. i) end
+  return units
+end
+
+-- Full name and class of someone in the group. Without a surname, only if one person fits.
+local function GroupMember(name)
+  name = ns.CleanName(name)
+  local match, matchUnit
+  for _, unit in ipairs(GroupUnits()) do
+    local full = UnitFullName(unit)
+    if full == name then return full, Safe((UnitClass(unit))) end
+    if full and not ns.HasSurname(name) and ns.FirstName(full) == name and full ~= match then
+      if match then return name end
+      match, matchUnit = full, unit
+    end
+  end
+  if match then return match, Safe((UnitClass(matchUnit))) end
+  return name
+end
 
 -- Name and map ID of the raid you're in, or nil. A raid group inside a dungeon counts too.
 local function CurrentRaid()
@@ -83,10 +129,6 @@ function ns.TrackableRaids()
   return list
 end
 
-function ns.PlayerFullName()
-  return UnitName("player") .. "-" .. GetRealmName():gsub("[%s%-]", "")
-end
-
 function ns.NewID()
   return string.format("%08x", math.random(0, 2 ^ 31 - 1))
 end
@@ -95,7 +137,7 @@ end
 --   name, mapID, start, last (time of the latest activity)
 --   loot      list of records, see Record
 --   bosses    boss name -> time of the kill, or true if that's unknown
---   members   short name -> true for everyone seen in the group
+--   members   full name -> true for everyone seen in the group
 --   guild     name of the guild most of the group is in; only such raids are synced
 --   mine      true if this character recorded it, from: who it was received from otherwise
 --   id, ids   ID shared with guild members, and all IDs it has had (see Sync.lua)
@@ -121,16 +163,18 @@ end
 
 -- Notes who is in the group, and whether it's a guild raid.
 local function UpdateMembers(raid)
-  local total, guildMembers = math.max(GetNumGroupMembers(), 1), IsInGuild() and 1 or 0 -- counting you
-  local unit = IsInRaid() and "raid" or "party"
-  raid.members[UnitName("player")] = true
-  for i = 1, total do
-    local name = Safe((UnitName(unit .. i)))
-    if name and name ~= UnitName("player") then
-      raid.members[ShortName(name)] = true
-      if Safe(UnitIsInMyGuild(unit .. i)) then guildMembers = guildMembers + 1 end
+  local total, guildMembers = 0, 0
+  local counted = {}
+  for _, unit in ipairs(GroupUnits()) do
+    local name = UnitFullName(unit)
+    if name and not counted[name] then
+      counted[name] = true
+      raid.members[name] = true
+      total = total + 1
+      if unit == "player" and IsInGuild() or unit ~= "player" and Safe(UnitIsInMyGuild(unit)) then guildMembers = guildMembers + 1 end
     end
   end
+  total = math.max(total, GetNumGroupMembers())
   if guildMembers * 2 > total then raid.guild = Safe((GetGuildInfo("player"))) or raid.guild end
 end
 
@@ -204,7 +248,7 @@ end
 function ns.Notes(r)
   local list = {}
   for author, note in pairs(r.notes or {}) do
-    if note.text ~= "" then table.insert(list, { name = ShortName(author), text = note.text, class = note.class }) end
+    if note.text ~= "" then table.insert(list, { name = author, text = note.text, class = note.class }) end
   end
   table.sort(list, function(a, b) return a.name < b.name end)
   return list
@@ -249,6 +293,7 @@ local function UpgradeRaids()
     raid.mapID = raid.mapID or mapIDs[raid.name]
     if raid.mine == nil and not raid.from and not raid.test then raid.mine = true end
     for _, r in ipairs(raid.loot) do
+      r.player = ns.CleanName(r.player)
       if r.note then
         local text = r.note:gsub("[|%c]", "")
         local _, class = UnitClass("player")
@@ -256,6 +301,7 @@ local function UpgradeRaids()
         r.note = nil
       end
     end
+    if not raid.test then ns.FixNames(raid) end
   end
 end
 
@@ -340,7 +386,7 @@ local function ConfirmExisting(raid, source, player, id)
   for i = #raid.loot, 1, -1 do
     local r = raid.loot[i]
     if time() - r.time > MATCH_WINDOW then return end
-    if r.source ~= source and not r.confirmed and r.id == id and ShortName(r.player) == ShortName(player) then
+    if r.source ~= source and not r.confirmed and r.id == id and ns.IsSamePlayer(r.player, player) then
       r.confirmed = true
       return r
     end
@@ -354,14 +400,15 @@ local function Record(source, link, quantity, player, class)
   local quality = ItemQuality(link)
   if quality and quality < LOWEST_QUALITY then return end -- an unknown quality is kept and resolved later
 
-  player = player or UnitName("player")
+  local groupClass
+  player, groupClass = GroupMember(player or ns.PlayerFullName())
+  class = class or groupClass
   local raid = TouchRaid(raidName, mapID)
   local existing = ConfirmExisting(raid, source, player, id)
   if existing then
     if source == "encounter" then existing.boss = raid.lastBoss or existing.boss end
     existing.class = existing.class or class
   else
-    if not class then class = Safe((UnitClass(player))) end
     table.insert(raid.loot, { time = time(), raid = raidName, boss = raid.lastBoss, player = player, class = class,
       link = link, id = id, quality = quality, quantity = quantity, source = source })
     db.unreported = true

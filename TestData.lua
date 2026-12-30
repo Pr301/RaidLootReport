@@ -55,7 +55,7 @@ function ns.AddTestData()
     local start = time({ year = year, month = 12, day = t.day, hour = t.hour, min = 0, sec = 0 })
     local id = ns.NewID()
     local raid = { id = id, ids = { [id] = true }, name = t.name, start = start, last = start, loot = {}, bosses = {},
-      members = { [UnitName("player")] = true }, test = true } -- no guild, so never synced
+      members = { [ns.PlayerFullName()] = true }, test = true } -- no guild, so never synced
     for _, drop in ipairs(t.loot) do
       local minutes, boss, player, classFile, id, item, quality, quantity, texts = unpack(drop, 1, 9)
       raid.last = start + minutes * 60

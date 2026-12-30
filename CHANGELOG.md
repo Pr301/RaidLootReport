@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1
+
+- Fixed your own loot being recorded without your surname, which caused double entries after syncing. Double entries already saved are merged when you log in.
+- Fixed notes from two players with the same first name replacing each other.
+- Everyone in the guild should update, because version 1.1.0 keeps creating double entries in its own copy.
+
 ## 1.1.0
 
 First public release.

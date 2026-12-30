@@ -135,6 +135,7 @@ local function Deserialize(text)
     elseif f[1] == "L" then
       local dropped, item, name = CleanTime(f[2]), (f[3] or ""):match("^item:%d[%d:%-]*$"), CleanText(f[4], 150)
       local quality, quantity, player = CleanNumber(f[5], 0, 8), CleanNumber(f[6], 1, 100000), CleanText(f[7], 60)
+      player = player and ns.CleanName(player)
       r = nil
       if dropped and item and name and quantity and player then
         local names = LOCALIZED_CLASS_NAMES_MALE or {}
@@ -162,8 +163,26 @@ end
 function ns.Roster(raid)
   if next(raid.members) then return raid.members end
   local roster = {}
-  for _, r in ipairs(raid.loot or {}) do roster[ns.ShortName(r.player)] = true end
+  for _, r in ipairs(raid.loot or {}) do roster[r.player] = true end
   return roster
+end
+
+-- Up to version 1.1.0, your own name was stored without the surname. Rosters are compared by first
+-- name, and a name without a surname can be anyone with that first name.
+local function FirstNames(roster)
+  local names = {}
+  for name in pairs(roster) do names[ns.FirstName(name)] = true end
+  return names
+end
+
+function ns.IsSamePlayer(a, b)
+  if a == b then return true end
+  return not (ns.HasSurname(a) and ns.HasSurname(b)) and ns.FirstName(a) == ns.FirstName(b)
+end
+
+local function FullerName(a, b)
+  if ns.HasSurname(a) ~= ns.HasSurname(b) then return ns.HasSurname(a) and a or b end
+  return a < b and a or b
 end
 
 -- Whether two entries are copies of one raid: same place and time, no boss killed at two different
@@ -180,7 +199,7 @@ local function IsSameRaid(a, b)
     local other = b.bosses[boss]
     if type(killed) == "number" and type(other) == "number" and math.abs(killed - other) > KILL_WINDOW then return false end
   end
-  local rosterA, rosterB, sizeA, sizeB, shared = ns.Roster(a), ns.Roster(b), 0, 0, 0
+  local rosterA, rosterB, sizeA, sizeB, shared = FirstNames(ns.Roster(a)), FirstNames(ns.Roster(b)), 0, 0, 0
   for name in pairs(rosterA) do
     sizeA = sizeA + 1
     if rosterB[name] then shared = shared + 1 end
@@ -217,40 +236,109 @@ local function MergeNotes(r, other)
   end
 end
 
--- Merges another copy of the raid's loot. Each record pairs with at most one of the other copy, so
--- two real drops of one item to one player stay two.
-local function MergeLoot(raid, other)
-  local pairedWith, count = {}, #raid.loot
-  for _, o in ipairs(other.loot) do
-    local best, bestGap
-    for i = 1, count do
-      local r = raid.loot[i]
-      local gap = math.abs(r.time - o.time)
-      if not pairedWith[r] and r.id == o.id and gap <= DROP_WINDOW and (not best or gap < bestGap)
-        and ns.ShortName(r.player) == ns.ShortName(o.player) then
-        best, bestGap = r, gap
-      end
-    end
-    if best then
-      pairedWith[best] = true
-      best.time = math.min(best.time, o.time)
-      -- Compare without the color, which can be written in two ways.
-      if o.link:match("|H.*") < best.link:match("|H.*") then best.link = o.link end
-      best.quality = Highest(best.quality, o.quality)
-      best.quantity = math.max(best.quantity, o.quantity)
-      best.player = Lowest(best.player, o.player)
-      best.class = Lowest(best.class, o.class)
-      best.boss = Lowest(best.boss, o.boss)
-      MergeNotes(best, o)
-    else
-      table.insert(raid.loot, o)
-    end
-  end
-  table.sort(raid.loot, function(a, b)
+local function MergeRecord(r, other)
+  r.time = math.min(r.time, other.time)
+  -- Compare without the color, which can be written in two ways.
+  if other.link:match("|H.*") < r.link:match("|H.*") then r.link = other.link end
+  r.quality = Highest(r.quality, other.quality)
+  r.quantity = math.max(r.quantity, other.quantity)
+  r.player = FullerName(r.player, other.player)
+  r.class = Lowest(r.class, other.class)
+  r.boss = Lowest(r.boss, other.boss)
+  MergeNotes(r, other)
+end
+
+local function SortLoot(loot)
+  table.sort(loot, function(a, b)
     if a.time ~= b.time then return a.time < b.time end
     if a.id ~= b.id then return a.id < b.id end
     return a.player < b.player
   end)
+end
+
+-- Finds the record of the same drop as r among loot[1..count], preferring the exact name and then
+-- the closest time.
+local function FindDrop(loot, count, r, isCandidate)
+  local best, bestExact, bestGap
+  for i = 1, count do
+    local other = loot[i]
+    local gap, exact = math.abs(other.time - r.time), other.player == r.player
+    if other.id == r.id and gap <= DROP_WINDOW and ns.IsSamePlayer(other.player, r.player) and isCandidate(other)
+      and (not best or (exact and not bestExact) or (exact == bestExact and gap < bestGap)) then
+      best, bestExact, bestGap = other, exact, gap
+    end
+  end
+  return best
+end
+
+-- Merges another copy of the raid's loot. Each record pairs with at most one of the other copy, so
+-- two real drops of one item to one player stay two.
+local function MergeLoot(raid, other)
+  local paired, count = {}, #raid.loot
+  for _, o in ipairs(other.loot) do
+    local match = FindDrop(raid.loot, count, o, function(r) return not paired[r] end)
+    if match then
+      paired[match] = true
+      MergeRecord(match, o)
+    else
+      table.insert(raid.loot, o)
+    end
+  end
+  SortLoot(raid.loot)
+end
+
+-- Repairs names that version 1.1.0 stored without the surname: merges the double entries this
+-- caused, and completes the other names where only one person in the raid fits.
+function ns.FixNames(raid)
+  local paired, loot = {}, {}
+  for _, r in ipairs(raid.loot) do
+    local match = not ns.HasSurname(r.player) and FindDrop(raid.loot, #raid.loot, r, function(other)
+      return ns.HasSurname(other.player) and not paired[other]
+    end)
+    if match then
+      paired[match] = true
+      MergeRecord(match, r)
+    else
+      table.insert(loot, r)
+    end
+  end
+  wipe(raid.loot)
+  for i, r in ipairs(loot) do raid.loot[i] = r end
+
+  local me = ns.PlayerFullName()
+  local fullNames = {} -- first name -> full name, or false if several people have it
+  local function Learn(name)
+    if not ns.HasSurname(name) then return end
+    local first = ns.FirstName(name)
+    if fullNames[first] == nil then fullNames[first] = name elseif fullNames[first] ~= name then fullNames[first] = false end
+  end
+  for name in pairs(raid.members) do Learn(name) end
+  for _, r in ipairs(raid.loot) do
+    Learn(r.player)
+    for author in pairs(r.notes or {}) do Learn(author) end
+  end
+  if raid.mine then Learn(me) end
+  if fullNames[ns.FirstName(me)] == nil then Learn(me) end
+  local function Complete(name)
+    return not ns.HasSurname(name) and fullNames[ns.FirstName(name)] or name
+  end
+
+  local members = {}
+  for name in pairs(raid.members) do members[Complete(name)] = true end
+  raid.members = members
+  for _, r in ipairs(raid.loot) do
+    r.player = Complete(r.player)
+    if r.notes then
+      local notes = r.notes
+      r.notes = {}
+      for author, note in pairs(notes) do
+        -- Version 1.1.0 stored note authors as "First-Realm".
+        local name = Complete(ns.HasSurname(author) and author or ns.FirstName(author))
+        MergeNotes(r, { notes = { [name] = note } })
+      end
+    end
+  end
+  SortLoot(raid.loot)
 end
 
 local function MergeRaid(raid, other)
@@ -272,6 +360,7 @@ local function MergeRaid(raid, other)
   for member in pairs(other.members) do raid.members[member] = true end
   MergeLoot(raid, other)
   for _, r in ipairs(raid.loot) do r.raid = raid.name end
+  ns.FixNames(raid)
 end
 
 -- Adds a raid received from a guild member, or merges it into the copy we have.
@@ -309,6 +398,7 @@ local function Receive(raid, sender)
     for boss, killed in pairs(raid.bosses) do
       if not raid.lastBoss or killed > raid.bosses[raid.lastBoss] then raid.lastBoss = boss end
     end
+    ns.FixNames(raid)
     raid.from = sender
     table.insert(db.raids, raid)
     target = raid
@@ -411,7 +501,7 @@ end
 ---------------------------------------------------------------------------
 
 local function MarkSynced(sender)
-  ns.db.lastSync = { time = time(), name = ns.ShortName(sender) }
+  ns.db.lastSync = { time = time(), name = ns.CleanName(sender) }
   ns.Refresh()
   ns.RefreshOptions()
 end
@@ -475,7 +565,7 @@ local function HandleRaid(text, sender)
 
   local before = Digest(SharedRaids(true))
   received[raid.id .. ":" .. Hash(text)] = true
-  Receive(raid, ns.ShortName(sender))
+  Receive(raid, ns.CleanName(sender))
   MarkSynced(sender)
   -- Pass on what changed, unless another member announces the same result first.
   if Digest(SharedRaids(true)) ~= before then ns.ScheduleSync(30) end
